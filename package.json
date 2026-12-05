@@ -1,0 +1,55 @@
+{
+    "name":                             "ansi-quantone",
+    "description":                      "Recolor ANSI Color Sequences of CLI Commands onto a Toned Palette",
+    "keywords":                         [ "ansi", "color", "recolor", "quantize", "palette", "tui" ],
+    "version":                          "0.9.0",
+    "license":                          "MIT",
+    "author": {
+        "name":                         "Dr. Ralf S. Engelschall",
+        "email":                        "rse@engelschall.com",
+        "url":                          "http://engelschall.com"
+    },
+    "type":                             "module",
+    "bin":                              { "ansi-quantone": "dst/ansi-quantone.js" },
+    "devDependencies": {
+        "eslint":                       "9.39.4",
+        "@eslint/js":                   "9.39.4",
+        "eslint-plugin-promise":        "7.3.0",
+        "eslint-plugin-import":         "2.32.0",
+        "neostandard":                  "0.14.1",
+        "globals":                      "17.14.0",
+        "shx":                          "0.4.0",
+        "typescript":                   "6.0.3",
+        "typescript-eslint":            "8.73.0",
+        "nodemon":                      "3.1.14",
+        "@rse/stx":                     "1.1.7",
+        "tsx":                          "4.23.15",
+        "remark-cli":                   "12.0.1",
+        "remark":                       "15.0.1",
+        "remark-man":                   "9.0.0",
+
+        "@types/node":                  "26.6.6",
+        "@types/yargs":                 "17.0.35"
+    },
+    "dependencies": {
+        "yargs":                        "18.2.0",
+        "node-pty":                     "1.2.0-beta.12",
+        "tty-attr":                     "0.9.3",
+        "quantone":                     "0.9.2",
+        "yaml":                         "2.9.1"
+    },
+    "allowScripts": {
+        "esbuild":                      true,
+        "node-pty":                     true,
+        "tty-attr":                     true
+    },
+    "upd":                              [ "!eslint", "!@eslint/js" ],
+    "engines": {
+        "npm":                          ">=10.0.0",
+        "node":                         ">=22.0.0"
+    },
+    "scripts": {
+        "start":                        "stx -v4 -l warning -c etc/stx.conf"
+    }
+}
+

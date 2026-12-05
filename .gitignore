@@ -1,0 +1,5 @@
+~$*
+etc/tsc.tsbuildinfo
+node_modules
+dst
+.ase

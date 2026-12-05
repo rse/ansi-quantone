@@ -1,2 +1,43 @@
-# ansi-quantone
-Recolor ANSI Color Sequences of CLI Commands onto a Toned Palette
+
+ANSI Quantone
+=============
+
+**Recolor ANSI Color Sequences of CLI Commands onto a Toned Palette**
+
+[![github (author stars)](https://img.shields.io/github/stars/rse?logo=github&label=author%20stars&color=%233377aa)](https://github.com/rse)
+[![github (author followers)](https://img.shields.io/github/followers/rse?label=author%20followers&logo=github&color=%234477aa)](https://github.com/rse)
+
+Abstract
+--------
+
+`ansi-quantone`, *Recolor ANSI Color Sequences of CLI Commands onto a
+Toned Palette*, is a small command-line tool to recolor the output of an
+arbitrary command-line or Terminal User Interface (TUI) application. It
+spawns the target *command* inside a Pseudo-Terminal (PTY), intercepts
+the ANSI Select Graphic Rendition (SGR) color escape sequences of its
+output, and maps every foreground and background color onto a toned
+palette with the color quantizer [Quantone](https://github.com/rse/quantone).
+
+The palette options of **Quantone** can be given on the command-line or
+in a configuration file in YAML format. If standard output is not a
+terminal (e.g. a pipe), the *command* is run directly, without a PTY and
+without any recoloring.
+
+Installation
+------------
+
+```
+$ npm install -g ansi-quantone
+```
+
+Usage
+-----
+
+See the [Unix manual page](src/ansi-quantone.md) for the documentation of the `ansi-quantone` command.
+
+License
+-------
+
+Copyright &copy; 2026 Dr. Ralf S. Engelschall (http://engelschall.com/)<br/>
+Licensed under [MIT](https://spdx.org/licenses/MIT)
+
