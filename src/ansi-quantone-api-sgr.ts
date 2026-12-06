@@ -7,25 +7,23 @@
 import { quantone, type QuantoneOptions, type QuantoneColor } from "quantone"
 
 import type { InputColor, ColorSpec, ColorMapping } from "./ansi-quantone-api-mapping.js"
-import { classifyColor, rgbToOKLab, okLabToRGB }    from "./ansi-quantone-api-color.js"
+import { classifyColor, rgbToOKLab }                from "./ansi-quantone-api-color.js"
 
 /*  ==== ANSI SGR color transformation ====  */
 
 /*  the recoloring context  */
 export type Recolor = {
     options:  QuantoneOptions                      /*  palette options                                */
-    contrast: number                               /*  minimum OKLab lightness contrast (0: none)     */
     fgSGR:    number[] | null                      /*  SGR parameters of mapped default foreground    */
     bgOSC:    string   | null                      /*  OSC 11 sequence of mapped default background   */
     defaults: Buffer                               /*  SGR/OSC sequences of both mapped defaults      */
-    fgSrc:    string   | null                      /*  input color of mapped default foreground       */
-    bgSrc:    string   | null                      /*  input color of mapped default background       */
+    fgSrc:    QuantoneColor | null                 /*  input color of mapped default foreground       */
+    bgSrc:    QuantoneColor | null                 /*  input color of mapped default background       */
     fgOut:    string                               /*  displayed color of default foreground          */
     bgOut:    string                               /*  displayed color of default background          */
     ansi:     string[]                             /*  RGB colors of the ANSI colors 0-255            */
     lab:      [ number, number, number ][] | null  /*  OKLab colors of the ANSI colors (if reducing)  */
     reduced:  Map<number, number>                  /*  cache of RGB colors reduced onto ANSI colors   */
-    guarded:  Map<string, string>                  /*  cache of contrast-guarded text colors          */
     mappings: ColorMapping[]                       /*  color mapping rules                            */
     src:      { fg: InputColor, bg: InputColor }   /*  current source colors (after reduction)        */
     dst:      { fg: string, bg: string }           /*  current emitted target color SGR parameters    */
@@ -42,48 +40,6 @@ export const hexSGR = (hex: string, kind: "fg" | "bg"): number[] => {
 /*  map a color onto the palette and return its truecolor SGR parameters  */
 export const mapColor = (options: QuantoneOptions, color: QuantoneColor, kind: "fg" | "bg"): number[] =>
     hexSGR(quantone(options, color), kind)
-
-/*  determine the OKLab lightness of an RGB color "#rrggbb"  */
-const lightness = (hex: string): number =>
-    rgbToOKLab(parseInt(hex.substring(1), 16))[0]
-
-/*  guard the lightness contrast of a mapped text color "out" (mapped from the input color "src")
-    against the displayed back color "back": if too low, re-map the input color with its lightness
-    stepped away from the back color, first keeping and then flipping its polarity, until
-    the contrast is reached (or else take the one with the highest contrast)  */
-export const guardContrast = (rc: Recolor, src: string, out: string, back: string): string => {
-    const Lb = lightness(back)
-    const Lo = lightness(out)
-    if (Math.abs(Lo - Lb) >= rc.contrast)
-        return out
-    const key = src + back
-    let result = rc.guarded.get(key)
-    if (result === undefined) {
-        const [ L, A, B ] = rgbToOKLab(parseInt(src.substring(1), 16))
-        const dir = Lo > Lb || (Lo === Lb && Lb < 0.5) ? 1 : -1
-        let best = Math.abs(Lo - Lb)
-        result = out
-        search: for (const d of [ dir, -dir ]) {
-            for (let k = 1; k <= 64; k++) {
-                const l   = Math.max(0, Math.min(1, L + d * k / 64))
-                const hex = quantone(rc.options, "#" + okLabToRGB(l, A, B).toString(16).padStart(6, "0"))
-                const dL  = Math.abs(lightness(hex) - Lb)
-                if (dL > best) {
-                    best   = dL
-                    result = hex
-                    if (dL >= rc.contrast)
-                        break search
-                }
-                if (l === 0 || l === 1)
-                    break
-            }
-        }
-        if (rc.guarded.size >= 4096)
-            rc.guarded.clear()
-        rc.guarded.set(key, result)
-    }
-    return result
-}
 
 /*  reduce an RGB color onto the perceptually nearest ANSI color index  */
 const reduceColor = (rc: Recolor, lab: [ number, number, number ][], rgb: number): number => {
@@ -128,8 +84,8 @@ const matchColor = (rc: Recolor, spec: ColorSpec, color: InputColor): boolean =>
 const explicitHex = (rc: Recolor, color: Exclude<InputColor, { type: "default" }>): string =>
     color.type === "index" ? rc.ansi[color.index] : "#" + color.rgb.toString(16).padStart(6, "0")
 
-/*  determine the RGB input color of an input color (null for a not mapped default color)  */
-const sourceHex = (rc: Recolor, color: InputColor, kind: "fg" | "bg"): string | null =>
+/*  determine the input color of an input color (null for a not mapped default color)  */
+const sourceColor = (rc: Recolor, color: InputColor, kind: "fg" | "bg"): QuantoneColor | null =>
     color.type === "default" ? (kind === "fg" ? rc.fgSrc : rc.bgSrc) : explicitHex(rc, color)
 
 /*  determine the RGB output color of an input color, as displayed  */
@@ -234,15 +190,15 @@ export const transformSGR = (params: number[], rc: Recolor): number[] => {
     }
 
     /*  determine the target colors, with the contrast of the displayed text color
-        (the background color under reverse video) guarded against the displayed back color,
-        where a default background as text color is kept if it remains unchanged  */
+        (the background color under reverse video) guarded by Quantone against the displayed
+        back color, where a default background as text color is kept if it remains unchanged  */
     const target = { fg: colorSGR(rc, fg, "fg"), bg: colorSGR(rc, bg, "bg") }
-    if (rc.contrast > 0) {
+    if ((rc.options.contrast ?? 0) > 0) {
         const [ tk, bk ]     = rc.inverse ? [ "bg", "fg" ] as const : [ "fg", "bg" ] as const
         const [ text, back ] = rc.inverse ? [ bg, fg ] : [ fg, bg ]
-        const src = sourceHex(rc, text, tk)
+        const src = sourceColor(rc, text, tk)
         if (src !== null) {
-            const hex = guardContrast(rc, src, outputHex(rc, text, tk), outputHex(rc, back, bk))
+            const hex = quantone(rc.options, src, outputHex(rc, back, bk))
             if (!(text.type === "default" && tk === "bg" && hex === rc.bgOut))
                 target[tk] = hexSGR(hex, tk)
         }

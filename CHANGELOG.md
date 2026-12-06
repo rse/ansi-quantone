@@ -7,6 +7,8 @@ ChangeLog
 
 -   FEATURE [code, docs]: contrast guard (`-k`/`--contrast`) re-maps text colors onto a lighter or
     darker palette shade if their OKLab lightness contrast to the displayed background is too low
+-   FEATURE [code, docs]: lightness gamma (`-g`/`--gamma`) of the input colors
+-   REFACTOR [code, docs]: delegate contrast guard and gamma to Quantone 0.9.7 (as palette options)
 
 0.9.1 (2026-12-06)
 ------------------

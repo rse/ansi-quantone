@@ -27,7 +27,9 @@ const optionKeys: Record<keyof QuantoneOptions, boolean> = {
     floor:     false,
     ceiling:   false,
     threshold: false,
-    shift:     false
+    shift:     false,
+    gamma:     false,
+    contrast:  false
 }
 
 /*  parse the YAML config file text into the configuration of a profile, by merging
@@ -41,7 +43,7 @@ const parseConfig = (text: string, profile: string): Config => {
     for (const [ name, section ] of Object.entries(sections))
         if (section !== null && (typeof section !== "object" || Array.isArray(section)))
             throw new Error(`invalid profile section "${name}" (expected mapping of options)`)
-    const result: Config = { palette: {}, foreground: "auto", background: "none", contrast: 0, reduce: false, mappings: [], debug: false }
+    const result: Config = { palette: {}, foreground: "auto", background: "none", reduce: false, mappings: [], debug: false }
     const options: Record<string, QuantoneColor> = {}
     for (const name of new Set([ "default", "*", profile ])) {
         const section = (Object.hasOwn(sections, name) ? sections[name] : null) ?? {}
@@ -50,12 +52,6 @@ const parseConfig = (text: string, profile: string): Config => {
                 if (!(typeof val === "number" || typeof val === "string"))
                     throw new Error(`invalid value of option "${key}" in section "${name}" (expected color, "auto", or "none")`)
                 result[key] = val
-                continue
-            }
-            if (key === "contrast") {
-                if (typeof val !== "number")
-                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected number)`)
-                result.contrast = val
                 continue
             }
             if (key === "reduce") {
@@ -109,9 +105,10 @@ const main = async (): Promise<void> => {
             "[-u|--ceiling <percent>] " +
             "[-t|--threshold <chroma>] " +
             "[-S|--shift <degrees>] " +
+            "[-g|--gamma <factor>] " +
+            "[-k|--contrast <percent>] " +
             "[-F|--foreground <color>|auto|none] " +
             "[-B|--background <color>|auto|none] " +
-            "[-k|--contrast <percent>] " +
             "[-r|--reduce] " +
             "[-m|--map <fg>/<bg>:<fg>/<bg>[,...]] " +
             "[-d|--debug] " +
@@ -169,6 +166,16 @@ const main = async (): Promise<void> => {
             type:        "number",
             description: "OKLCH hue rotation of the input colors in degrees"
         })
+        .option("g", {
+            alias:       "gamma",
+            type:        "number",
+            description: "OKLCH lightness gamma of the input colors (> 1 lightens, < 1 darkens)"
+        })
+        .option("k", {
+            alias:       "contrast",
+            type:        "number",
+            description: "minimum OKLCH lightness contrast of text colors in percent (0: none)"
+        })
         .option("F", {
             alias:       "foreground",
             type:        "string",
@@ -178,11 +185,6 @@ const main = async (): Promise<void> => {
             alias:       "background",
             type:        "string",
             description: "input color of the terminal default background (or \"auto\" or \"none\")"
-        })
-        .option("k", {
-            alias:       "contrast",
-            type:        "number",
-            description: "minimum OKLab lightness contrast of text colors in percent (0: none)"
         })
         .option("r", {
             alias:       "reduce",
@@ -233,7 +235,7 @@ const main = async (): Promise<void> => {
     }
 
     /*  read and parse the config file (an explicitly given one has to exist)  */
-    let config: Config = { palette: {}, foreground: "auto", background: "none", contrast: 0, reduce: false, mappings: [], debug: false }
+    let config: Config = { palette: {}, foreground: "auto", background: "none", reduce: false, mappings: [], debug: false }
     if (argv.C !== undefined || fs.existsSync(configPath)) {
         try {
             config = parseConfig(fs.readFileSync(configPath, "utf-8"), argv.p)
@@ -255,9 +257,10 @@ const main = async (): Promise<void> => {
     if (argv.u !== undefined) options.ceiling   = argv.u
     if (argv.t !== undefined) options.threshold = argv.t
     if (argv.S !== undefined) options.shift     = argv.S
+    if (argv.g !== undefined) options.gamma     = argv.g
+    if (argv.k !== undefined) options.contrast  = argv.k
     if (argv.F !== undefined) config.foreground = argv.F
     if (argv.B !== undefined) config.background = argv.B
-    if (argv.k !== undefined) config.contrast   = argv.k
     if (argv.r !== undefined) config.reduce     = argv.r
     config.debug = argv.d
     config.mappings.push(...([] as string[]).concat(argv.m ?? []).flatMap((m) => m.split(",")))

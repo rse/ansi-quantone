@@ -16,9 +16,10 @@
 \[`-u`|`--ceiling` *percent*\]
 \[`-t`|`--threshold` *chroma*\]
 \[`-S`|`--shift` *degrees*\]
+\[`-g`|`--gamma` *factor*\]
+\[`-k`|`--contrast` *percent*\]
 \[`-F`|`--foreground` *color*|`auto`|`none`\]
 \[`-B`|`--background` *color*|`auto`|`none`\]
-\[`-k`|`--contrast` *percent*\]
 \[`-r`|`--reduce`\]
 \[`-m`|`--map` *mapping*\[`,`...\]\]
 \[`-d`|`--debug`\]
@@ -97,6 +98,17 @@ The following command-line options and arguments exist:
   The **OKLCH** hue rotation of the input colors
   (range: -180...180, default: 34).
 
+- \[`-g`|`--gamma` *factor*\]:
+  The **OKLCH** lightness gamma of the input colors, where a gamma
+  above 1 lightens and below 1 darkens the mid-tones, while black and
+  white stay fixed (minimum: above 0, default: 1).
+
+- \[`-k`|`--contrast` *percent*\]:
+  The minimum **OKLCH** lightness contrast of a recolored text color
+  against its displayed background color. A text color below it is
+  mapped onto a lighter or darker shade of its palette ramp instead
+  (range: 0-100, default: 0, i.e., disabled, recommended: 30).
+
 - \[`-F`|`--foreground` *color*|`auto`|`none`\]:
   The input color of the terminal default foreground, which is
   mapped onto the palette. With `auto`, it is queried from the
@@ -108,12 +120,6 @@ The following command-line options and arguments exist:
   mapped onto the palette. With `auto`, it is queried from the
   terminal, falling back to ANSI color `0`. With `none`, the default
   background is not recolored at all (default: `none`).
-
-- \[`-k`|`--contrast` *percent*\]:
-  The minimum **OKLab** lightness contrast of a recolored text color
-  against its displayed background color. A text color below it is
-  mapped onto a lighter or darker shade of the palette instead (range:
-  0-100, default: 0, i.e., disabled, recommended: 30).
 
 - \[`-r`|`--reduce`\]:
   Reduce all RGB/truecolor input colors onto the perceptually nearest
@@ -150,9 +156,8 @@ All sections are optional.
 
 Each profile section is a mapping of the optional palette options
 `neutral`, `accent`, `shades`, `chromatic`, `floor`, `ceiling`,
-`threshold`, and `shift`, the optional default color options
-`foreground` and `background`, the optional number `contrast`, the
-optional boolean `reduce`, and the
+`threshold`, `shift`, `gamma`, and `contrast`, the optional default color options
+`foreground` and `background`, the optional boolean `reduce`, and the
 optional list of color mapping rules `mappings`, which correspond to the
 command-line options of the same name (resp. `--map`). Other keys are
 rejected. The color mapping rules of the command-line are appended to
@@ -172,9 +177,10 @@ default:
     ceiling:    10
     threshold:  0.04
     shift:      34
+    gamma:      1.2
+    contrast:   30
     foreground: auto
     background: none
-    contrast:   30
 "*":
     reduce:     true
     mappings:
@@ -204,8 +210,8 @@ $ ansi-quantone -n "#888" -a "#336699" -s 8 -c 3 -- htop
 #   run "vim" with recolored default foreground and background colors
 $ ansi-quantone -F auto -B auto -- vim
 
-#   run "tig" with a guarded text contrast of at least 30% lightness
-$ ansi-quantone -k 30 -- tig
+#   run "tig" with lightened mid-tones and a text contrast of at least 30% lightness
+$ ansi-quantone -g 1.2 -k 30 -- tig
 
 #   run "lazygit" with reduced RGB colors and remapped blue backgrounds
 $ ansi-quantone -r -m "*/blue : */black" -m "yellow/* : white/*" -- lazygit
