@@ -17,6 +17,7 @@
 \[`-S`|`--shift` *degrees*\]
 \[`-F`|`--foreground` *color*|`auto`|`none`\]
 \[`-B`|`--background` *color*|`auto`|`none`\]
+\[`-d`|`--debug`\]
 \[`--`\]
 *command* \[*args* \[...\]\]
 
@@ -36,10 +37,13 @@ application are reduced to an unobtrusive and uniform color scheme,
 without modifying the application itself.
 
 All explicit colors are recolored: the ANSI basic 8 colors, the bright
-8 colors, the 256-color palette (via their canonical **xterm** RGB
-values), and RGB/truecolor. The recolored colors are always emitted as
-RGB/truecolor. If standard output is not a terminal (e.g. a pipe), the
-*command* is run directly, without a PTY and without any recoloring.
+8 colors, the 256-color palette, and RGB/truecolor. The RGB values of
+the ANSI colors are queried from the terminal (via **OSC 4**), so the
+actual color theme of the terminal is honored, with the canonical
+**xterm** RGB values as the fallback for all colors not reported. The
+recolored colors are always emitted as RGB/truecolor. If standard
+output is not a terminal (e.g. a pipe), the *command* is run directly,
+without a PTY and without any recoloring.
 
 The terminal default colors carry no color value of their own. Hence,
 their input colors are either given explicitly or queried from the
@@ -108,6 +112,10 @@ The following command-line options and arguments exist:
   terminal, falling back to ANSI color `0`. With `none`, the default
   background is not recolored at all (default: `none`).
 
+- \[`-d`|`--debug`\]:
+  Enable the debug mode, in which the key sequence `CTRL+a d` toggles
+  a debug overlay. See section **DEBUG MODE** below.
+
 - *command* \[*args* \[...\]\]:
   The target application to spawn inside the PTY, followed by its
   optional arguments. Use `--` to separate `ansi-quantone` options
@@ -126,6 +134,32 @@ mapping of the optional palette options `neutral`, `accent`, `shades`,
 `chromatic`, `floor`, `ceiling`, `threshold`, and `shift`, and the optional default color
 options `foreground` and `background`, which correspond to the
 command-line options of the same name. Other keys are rejected.
+
+## DEBUG MODE
+
+In debug mode (option `-d`), the source and target output are
+additionally emulated on two virtual screens. The key sequence `CTRL+a
+d` toggles a debug overlay, consisting of a debug cursor and an info
+box. The debug cursor is a red 3x3 frame with rounded corners around
+the observed character, initially in the center of the screen.
+
+The info box in the top-right corner (or in the top-left corner, if the
+debug cursor is in the upper-right quadrant of the screen) shows the
+position and code point of
+the observed character, plus its source and target foreground and
+background colors, each with a color swatch. For a source ANSI color,
+its RGB value as the input of the recoloring is shown, too.
+
+While the overlay is displayed, the cursor keys move the debug cursor,
+a left mouse click positions it, and all other input is discarded. For
+this, the mouse click reporting of the terminal is enabled meanwhile,
+and the mouse modes of the *command* are restored afterwards. The key sequences `CTRL+a a` and
+`CTRL+a CTRL+a` send a literal `CTRL+a` to the *command*.
+
+The keys are recognized in their legacy encoding as well as in the
+encodings of the xterm *modifyOtherKeys* and the *kitty keyboard
+protocol*, as enabled by some applications. Inside **tmux**(1) or
+**screen**(1) with `CTRL+a` as their prefix key, press `CTRL+a a d`.
 
 ## EXAMPLE
 
@@ -158,6 +192,9 @@ $ ansi-quantone -n "#888" -a "#336699" -s 8 -c 3 -- htop
 
 #   run "vim" with recolored default foreground and background colors
 $ ansi-quantone -F auto -B auto -- vim
+
+#   run "htop" in debug mode to inspect the colors with "CTRL+a d"
+$ ansi-quantone -d -- htop
 ```
 
 ## SEE ALSO

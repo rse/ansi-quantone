@@ -34,6 +34,7 @@
     "dependencies": {
         "yargs":                        "18.2.0",
         "node-pty":                     "1.2.0-beta.12",
+        "@xterm/headless":              "6.0.0",
         "tty-attr":                     "0.9.3",
         "quantone":                     "0.9.5",
         "yaml":                         "2.9.1"
