@@ -20,7 +20,8 @@ palette with the color quantizer [Quantone](https://github.com/rse/quantone).
 Optionally, even the terminal default foreground and background colors
 are mapped onto the palette. Before, RGB/truecolor input colors can be
 reduced onto the 256 ANSI colors, and input colors can be remapped with
-color mapping rules.
+color mapping rules. Afterwards, a contrast guard can ensure a minimum
+lightness contrast between text and background colors.
 
 The palette options of **Quantone** can be given on the command-line or
 in a configuration file in YAML format, grouped into profiles. If standard output is not a

@@ -2,6 +2,12 @@
 ChangeLog
 =========
 
+0.9.2 (2026-12-06)
+------------------
+
+-   FEATURE [code, docs]: contrast guard (`-k`/`--contrast`) re-maps text colors onto a lighter or
+    darker palette shade if their OKLab lightness contrast to the displayed background is too low
+
 0.9.1 (2026-12-06)
 ------------------
 

@@ -16,6 +16,7 @@ export type Config = {
     palette:    QuantoneOptions  /*  palette options of Quantone                         */
     foreground: DefaultColor     /*  input color of the terminal default foreground      */
     background: DefaultColor     /*  input color of the terminal default background      */
+    contrast:   number           /*  minimum text lightness contrast in percent (or 0)   */
     reduce:     boolean          /*  reduce RGB/truecolor input colors onto ANSI colors  */
     mappings:   string[]         /*  color mapping rules "<fg>/<bg> : <fg>/<bg>"         */
     debug:      boolean          /*  enable debug mode                                   */

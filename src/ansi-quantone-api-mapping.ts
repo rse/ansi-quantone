@@ -4,6 +4,8 @@
 **  Licensed under MIT license
 */
 
+import type { QuantoneColor } from "quantone"
+
 /*  ==== color mapping rules ====  */
 
 /*  an input color: the terminal default color, an ANSI color index 0-255, or an RGB/truecolor value  */
@@ -60,6 +62,16 @@ const parseColorSpec = (spec: string, target: boolean): ColorSpec => {
     if (!target && cls !== null)
         return { type: "class", family: cls[1] === "gray" ? "grey" : (cls[1] ?? null), tone: cls[2] ?? cls[3] ?? null }
     throw new Error(`invalid ${target ? "target" : "source"} color "${spec}"`)
+}
+
+/*  resolve a color onto its RGB color "#rrggbb" (with the ANSI colors as given)  */
+export const colorToHex = (color: QuantoneColor, ansi: string[]): string => {
+    const spec = parseColorSpec(String(color), true)
+    if (spec.type === "index")
+        return ansi[spec.index]
+    else if (spec.type === "rgb")
+        return "#" + spec.rgb.toString(16).padStart(6, "0")
+    throw new Error(`invalid color "${color}"`)
 }
 
 /*  parse a color mapping rule "<fg>/<bg> : <fg>/<bg>"  */

@@ -18,6 +18,7 @@
 \[`-S`|`--shift` *degrees*\]
 \[`-F`|`--foreground` *color*|`auto`|`none`\]
 \[`-B`|`--background` *color*|`auto`|`none`\]
+\[`-k`|`--contrast` *percent*\]
 \[`-r`|`--reduce`\]
 \[`-m`|`--map` *mapping*\[`,`...\]\]
 \[`-d`|`--debug`\]
@@ -108,6 +109,12 @@ The following command-line options and arguments exist:
   terminal, falling back to ANSI color `0`. With `none`, the default
   background is not recolored at all (default: `none`).
 
+- \[`-k`|`--contrast` *percent*\]:
+  The minimum **OKLab** lightness contrast of a recolored text color
+  against its displayed background color. A text color below it is
+  mapped onto a lighter or darker shade of the palette instead (range:
+  0-100, default: 0, i.e., disabled, recommended: 30).
+
 - \[`-r`|`--reduce`\]:
   Reduce all RGB/truecolor input colors onto the perceptually nearest
   of the 256 ANSI colors, before applying the color mappings.
@@ -144,7 +151,8 @@ All sections are optional.
 Each profile section is a mapping of the optional palette options
 `neutral`, `accent`, `shades`, `chromatic`, `floor`, `ceiling`,
 `threshold`, and `shift`, the optional default color options
-`foreground` and `background`, the optional boolean `reduce`, and the
+`foreground` and `background`, the optional number `contrast`, the
+optional boolean `reduce`, and the
 optional list of color mapping rules `mappings`, which correspond to the
 command-line options of the same name (resp. `--map`). Other keys are
 rejected. The color mapping rules of the command-line are appended to
@@ -166,6 +174,7 @@ default:
     shift:      34
     foreground: auto
     background: none
+    contrast:   30
 "*":
     reduce:     true
     mappings:
@@ -194,6 +203,9 @@ $ ansi-quantone -n "#888" -a "#336699" -s 8 -c 3 -- htop
 
 #   run "vim" with recolored default foreground and background colors
 $ ansi-quantone -F auto -B auto -- vim
+
+#   run "tig" with a guarded text contrast of at least 30% lightness
+$ ansi-quantone -k 30 -- tig
 
 #   run "lazygit" with reduced RGB colors and remapped blue backgrounds
 $ ansi-quantone -r -m "*/blue : */black" -m "yellow/* : white/*" -- lazygit

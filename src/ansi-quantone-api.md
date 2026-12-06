@@ -72,7 +72,9 @@ used instead of the fallbacks.
   **Quantone**), `foreground` and `background` (the input colors of the
   terminal default colors: a color, `"auto"` to query them from the
   terminal, falling back to ANSI color `7` resp. `0`, or `"none"` to
-  not recolor them), `reduce` (whether to reduce RGB/truecolor input
+  not recolor them), `contrast` (the minimum lightness contrast of text
+  colors in percent, or `0` to disable it, see **CONTRAST GUARD**),
+  `reduce` (whether to reduce RGB/truecolor input
   colors onto the perceptually nearest, by **OKLab** distance, of the
   256 ANSI colors before the color mappings), `mappings` (the list of
   color mapping rules, see **COLOR MAPPINGS**), and `debug` (whether to
@@ -133,6 +135,25 @@ A color of a rule is one of the following:
   (Rec. 709) below 64, `light` for one above 180, and `mid` otherwise.
   Allowed on the source side only.
 
+## CONTRAST GUARD
+
+As **Quantone** maps the foreground and background colors independently,
+and as the chromatic ramps cover a narrower lightness range than the
+neutral ramp, a recolored text color can lose too much contrast to its
+background. With a `contrast` above `0`, the displayed text color (the
+foreground, or the background under reverse video, SGR 7) is checked
+against the displayed back color: if their **OKLab** lightness
+difference is below `contrast` percent, the input color of the text color
+is mapped again with its lightness stepped away from the back color, first
+keeping and then flipping its polarity, until the contrast is reached
+(or else the shade with the highest contrast is used). The result is always
+a palette color.
+
+For a default color as the back color, the mapped default color is
+used, or else the default color queried from the terminal (via **OSC
+10** / **OSC 11**), falling back to ANSI color `7` resp. `0`. A default
+color as the text color is guarded only if it is mapped.
+
 ## DEBUG MODE
 
 In debug mode (`debug`), the source and target output are additionally
@@ -169,6 +190,7 @@ const exitCode = await run({
     palette:    { neutral: "#999999", accent: "#336699", shades: 16 },
     foreground: "auto",
     background: "none",
+    contrast:   30,
     reduce:     true,
     mappings:   [ "*/blue : */black" ],
     debug:      false

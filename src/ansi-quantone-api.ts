@@ -11,9 +11,9 @@ import { quantone, type QuantoneOptions, type QuantoneColor } from "quantone"
 
 import type { DefaultColor, Config, TerminalIO }                from "./ansi-quantone-api-types.js"
 import { xtermColors, queryColors, loadColors, saveColors, stdioTerminal } from "./ansi-quantone-api-terminal.js"
-import { type ColorMapping, parseMapping }                      from "./ansi-quantone-api-mapping.js"
+import { type ColorMapping, parseMapping, colorToHex }          from "./ansi-quantone-api-mapping.js"
 import { rgbToOKLab }                                           from "./ansi-quantone-api-color.js"
-import { type Recolor, mapColor }                               from "./ansi-quantone-api-sgr.js"
+import { type Recolor, hexSGR, guardContrast, resetColors }     from "./ansi-quantone-api-sgr.js"
 import { processChunk }                                         from "./ansi-quantone-api-stream.js"
 import { type Debug, mouseModes, debugFeed, debugInput }        from "./ansi-quantone-api-debug.js"
 
@@ -38,6 +38,8 @@ export const run = async (config: Config, command: string, args: string[] = [],
     catch (err: unknown) {
         throw new Error(`invalid palette options: ${err instanceof Error ? err.message : String(err)}`)
     }
+    if (!Number.isFinite(config.contrast) || config.contrast < 0 || config.contrast > 100)
+        throw new Error(`invalid contrast "${config.contrast}" (expected number 0-100)`)
 
     /*  parse the color mappings  */
     const mappings: ColorMapping[] = []
@@ -54,11 +56,12 @@ export const run = async (config: Config, command: string, args: string[] = [],
     terminal.setup()
 
     /*  query the terminal for its ANSI colors and the default colors which are determined
-        automatically (the default background always, to explicitly restore it on exit)  */
+        automatically (the default background always, to explicitly restore it on exit,
+        and both always for guarding the contrast against them)  */
     const codes = [
         ...Array.from({ length: 256 }, (_, i) => `4;${i}`),
-        ...(config.foreground === "auto" ? [ "10" ] : []),
-        ...(config.background !== "none" ? [ "11" ] : [])
+        ...(config.foreground === "auto" || config.contrast > 0 ? [ "10" ] : []),
+        ...(config.background !== "none" || config.contrast > 0 ? [ "11" ] : [])
     ]
     const answer = terminal.query ?
         await queryColors(terminal, codes) : { colors: new Map<string, string>(), rest: Buffer.alloc(0) }
@@ -79,22 +82,35 @@ export const run = async (config: Config, command: string, args: string[] = [],
         color === "none" ? null : color === "auto" ? (answer.colors.get(code) ?? ansi[fallback]) : color
     const fg    = resolveColor(config.foreground, "10", 7)
     const bg    = resolveColor(config.background, "11", 0)
-    const fgSGR = fg !== null ? mapColor(options, fg, "fg") : null
     const bgOSC = bg !== null ?
         `\x1b]11;${quantone(options, bg).replace(/^#(..)(..)(..)$/, "rgb:$1/$2/$3")}\x1b\\` : null
     const rc: Recolor = {
         options,
-        fgSGR,
+        contrast: config.contrast / 100,
+        fgSGR:    null,
         bgOSC,
-        defaults: Buffer.from((bgOSC ?? "") + (fgSGR !== null ? `\x1b[${fgSGR.join(";")}m` : "")),
+        defaults: Buffer.alloc(0),
+        fgSrc:    fg !== null ? colorToHex(fg, ansi) : null,
+        bgSrc:    bg !== null ? colorToHex(bg, ansi) : null,
+        fgOut:    fg !== null ? quantone(options, fg) : (answer.colors.get("10") ?? ansi[7]),
+        bgOut:    bg !== null ? quantone(options, bg) : (answer.colors.get("11") ?? ansi[0]),
         ansi,
         lab:      config.reduce ? ansi.map((hex) => rgbToOKLab(parseInt(hex.substring(1), 16))) : null,
         reduced:  new Map<number, number>(),
+        guarded:  new Map<string, string>(),
         mappings,
         src:      { fg: { type: "default" }, bg: { type: "default" } },
-        dst:      { fg: { type: "default" }, bg: { type: "default" } },
+        dst:      { fg: "39", bg: "49" },
+        inverse:  false,
         buf:      Buffer.alloc(0)
     }
+
+    /*  determine the mapped default foreground (with its contrast guarded against the
+        default background) and the sequences establishing both mapped default colors  */
+    const fgSGR = rc.fgSrc !== null ? hexSGR(guardContrast(rc, rc.fgSrc, rc.fgOut, rc.bgOut), "fg") : null
+    rc.fgSGR    = fgSGR
+    rc.defaults = Buffer.from((bgOSC ?? "") + (fgSGR !== null ? `\x1b[${fgSGR.join(";")}m` : ""))
+    resetColors(rc)
 
     /*  establish the mapped default colors and reset them again on exit
         (the background is explicitly restored, as not all terminals support OSC 111)  */
