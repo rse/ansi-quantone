@@ -13,6 +13,7 @@
         "lib":                     [ "ESNext" ],
         "skipLibCheck":            true,
         "noEmit":                  false,
+        "declaration":             true,
         "types":                   [ "node" ],
         "rootDir":                 "../src"
     },

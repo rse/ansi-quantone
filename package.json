@@ -10,7 +10,9 @@
         "url":                          "http://engelschall.com"
     },
     "type":                             "module",
-    "bin":                              { "ansi-quantone": "dst/ansi-quantone.js" },
+    "main":                             "dst/ansi-quantone-api.js",
+    "types":                            "dst/ansi-quantone-api.d.ts",
+    "bin":                              { "ansi-quantone": "dst/ansi-quantone-cli.js" },
     "devDependencies": {
         "eslint":                       "9.39.4",
         "@eslint/js":                   "9.39.4",

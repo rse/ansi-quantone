@@ -1,94 +1,47 @@
-#!/usr/bin/env node
 /*!
 **  ansi-quantone -- Recolor ANSI Color Sequences of CLI Commands onto a Toned Palette
 **  Copyright (c) 2026 Dr. Ralf S. Engelschall <rse@engelschall.com>
 **  Licensed under MIT license
 */
 
-import os          from "node:os"
-import path        from "node:path"
-import fs          from "node:fs"
 import process     from "node:process"
-import { spawn }   from "node:child_process"
 
-import yargs       from "yargs"
-import { hideBin } from "yargs/helpers"
 import * as pty    from "node-pty"
 import ttyAttr     from "tty-attr"
-import YAML        from "yaml"
 import { quantone, type QuantoneOptions, type QuantoneColor } from "quantone"
 import type { Terminal, IBufferCell } from "@xterm/headless"
 
-/*  ==== config file parsing ====  */
+export type { QuantoneOptions, QuantoneColor }
 
-/*  the palette options and whether their value is a color (or else a number)  */
-const optionKeys: Record<keyof QuantoneOptions, boolean> = {
-    neutral:   true,
-    accent:    true,
-    shades:    false,
-    chromatic: false,
-    floor:     false,
-    ceiling:   false,
-    threshold: false,
-    shift:     false
-}
+/*  ==== API types ====  */
 
 /*  the input color of a terminal default color: a color, "auto" (query terminal), or "none"  */
-type DefaultColor = QuantoneColor | "auto" | "none"
+export type DefaultColor = QuantoneColor | "auto" | "none"
 
 /*  the entire configuration  */
-type Config = {
-    palette:    QuantoneOptions
-    foreground: DefaultColor
-    background: DefaultColor
-    reduce:     boolean
-    mappings:   string[]
+export type Config = {
+    palette:    QuantoneOptions  /*  palette options of Quantone                         */
+    foreground: DefaultColor     /*  input color of the terminal default foreground      */
+    background: DefaultColor     /*  input color of the terminal default background      */
+    reduce:     boolean          /*  reduce RGB/truecolor input colors onto ANSI colors  */
+    mappings:   string[]         /*  color mapping rules "<fg>/<bg> : <fg>/<bg>"         */
+    debug:      boolean          /*  enable debug mode                                   */
 }
 
-/*  parse the YAML config file text into the configuration of a profile, by merging
-    its profile sections "default", "*", and the profile (if existing), in this order
-    (where later options override earlier ones and color mappings are accumulated)  */
-const parseConfig = (text: string, profile: string): Config => {
-    const config: unknown = YAML.parse(text) ?? {}
-    if (typeof config !== "object" || Array.isArray(config))
-        throw new Error("expected a mapping of profile sections")
-    const sections = config as Record<string, unknown>
-    for (const [ name, section ] of Object.entries(sections))
-        if (section !== null && (typeof section !== "object" || Array.isArray(section)))
-            throw new Error(`invalid profile section "${name}" (expected mapping of options)`)
-    const result: Config = { palette: {}, foreground: "auto", background: "none", reduce: false, mappings: [] }
-    const options: Record<string, QuantoneColor> = {}
-    for (const name of new Set([ "default", "*", profile ])) {
-        const section = (Object.hasOwn(sections, name) ? sections[name] : null) ?? {}
-        for (const [ key, val ] of Object.entries(section as Record<string, unknown>)) {
-            if (key === "foreground" || key === "background") {
-                if (!(typeof val === "number" || typeof val === "string"))
-                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected color, "auto", or "none")`)
-                result[key] = val
-                continue
-            }
-            if (key === "reduce") {
-                if (typeof val !== "boolean")
-                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected boolean)`)
-                result.reduce = val
-                continue
-            }
-            if (key === "mappings") {
-                if (!(Array.isArray(val) && val.every((v) => typeof v === "string")))
-                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected list of color mappings)`)
-                result.mappings.push(...val)
-                continue
-            }
-            if (!Object.hasOwn(optionKeys, key))
-                throw new Error(`unknown option "${key}" in section "${name}"`)
-            const isColor = optionKeys[key as keyof QuantoneOptions]
-            if (!(typeof val === "number" || (isColor && typeof val === "string")))
-                throw new Error(`invalid value of option "${key}" in section "${name}" (expected ${isColor ? "color" : "number"})`)
-            options[key] = val
-        }
-    }
-    result.palette = options as QuantoneOptions
-    return result
+/*  the terminal I/O of a recoloring run (e.g. the process stdio,
+    or a bridge to the terminal of a Web UI), where all "on*" functions
+    register a callback and return a function to unregister it again  */
+export type TerminalIO = {
+    query:    boolean                                                /*  whether it answers queries   */
+    columns:  () => number                                           /*  current number of columns    */
+    rows:     () => number                                           /*  current number of rows       */
+    write:    (data: Buffer | string, cb?: () => void) => boolean    /*  write output (false: full)   */
+    onDrain:  (cb: () => void) => void                               /*  once output drained again    */
+    onData:   (cb: (data: Buffer) => void) => () => void             /*  on input data                */
+    onResize: (cb: () => void) => () => void                         /*  on terminal size changes     */
+    onSignal: (cb: (signal: "SIGTERM" | "SIGHUP") => void) => () => void  /*  on termination   */
+    setup:    () => void                                             /*  switch into raw mode         */
+    restore:  () => void                                             /*  restore original mode        */
 }
 
 /*  ==== terminal color query ====  */
@@ -111,13 +64,12 @@ const xtermColors = Array.from({ length: 256 }, (_, i): string => {
 /*  query the terminal colors via OSC 4 (ANSI color "4;<n>"), OSC 10 (default foreground
     "10"), and OSC 11 (default background "11"), terminated by a DA1 query which every
     terminal answers, and return the received colors plus all other received input bytes  */
-const queryColors = (codes: string[]): Promise<{ colors: Map<string, string>, rest: Buffer }> => {
+const queryColors = (terminal: TerminalIO, codes: string[]): Promise<{ colors: Map<string, string>, rest: Buffer }> => {
     return new Promise((resolve) => {
         let data = ""
         const finish = () => {
             clearTimeout(timer)
-            process.stdin.off("data", onData)
-            process.stdin.pause()
+            offData()
             const colors = new Map<string, string>()
             const re = /\x1b\]((?:4;)?\d+);rgb:([0-9a-fA-F]{1,4})\/([0-9a-fA-F]{1,4})\/([0-9a-fA-F]{1,4})(?:\x07|\x1b\\)/g
             for (const m of data.matchAll(re)) {
@@ -134,10 +86,9 @@ const queryColors = (codes: string[]): Promise<{ colors: Map<string, string>, re
             if (/\x1b\[\?[0-9;]*c/.test(data))
                 finish()
         }
-        const timer = setTimeout(finish, 1000)
-        process.stdin.on("data", onData)
-        process.stdin.resume()
-        process.stdout.write(codes.map((code) => `\x1b]${code};?\x1b\\`).join("") + "\x1b[c")
+        const timer   = setTimeout(finish, 1000)
+        const offData = terminal.onData(onData)
+        terminal.write(codes.map((code) => `\x1b]${code};?\x1b\\`).join("") + "\x1b[c")
     })
 }
 
@@ -266,6 +217,7 @@ type Recolor = {
     mappings: ColorMapping[]                       /*  color mapping rules                            */
     src:      { fg: InputColor, bg: InputColor }   /*  current source colors (after reduction)        */
     dst:      { fg: InputColor, bg: InputColor }   /*  current target colors (after mapping)          */
+    buf:      Buffer                               /*  buffered incomplete escape sequence            */
 }
 
 /*  map a color onto the palette and return its truecolor SGR parameters  */
@@ -425,8 +377,6 @@ const isBgChange = (seq: Buffer): boolean =>
 
 /*  ==== stream processing with partial sequence buffering ====  */
 
-let buf: Buffer = Buffer.alloc(0)
-
 /*  parser states for the escape sequence state machine  */
 const S_NORMAL     = 0  /*  plain text, scanning for ESC           */
 const S_ESC        = 1  /*  just saw ESC, determining sequence type */
@@ -441,7 +391,7 @@ const S_STR_ESC    = 6  /*  ESC inside string command (potential ST)  */
     ESC and all escape sequence bytes are in the ASCII range 0x00-0x7F which never
     overlaps with UTF-8 continuation bytes 0x80-0xBF, so raw scanning is safe)  */
 const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
-    buf = buf.length === 0 ? chunk : Buffer.concat([ buf, chunk ])
+    const buf = rc.buf.length === 0 ? chunk : Buffer.concat([ rc.buf, chunk ])
     const out: Buffer[] = []
     let i = 0
     let seqStart = -1
@@ -625,9 +575,9 @@ const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
 
     /*  keep any incomplete escape sequence in the buffer  */
     if (state !== S_NORMAL)
-        buf = Buffer.from(buf.subarray(seqStart))
+        rc.buf = Buffer.from(buf.subarray(seqStart))
     else
-        buf = Buffer.alloc(0)
+        rc.buf = Buffer.alloc(0)
     return Buffer.concat(out)
 }
 
@@ -648,6 +598,7 @@ type Debug = {
     hints:   Record<string, string>  /*  hints on the default colors                */
     mouse:   Map<number, boolean>    /*  mouse modes of the target screen           */
     mouseOn: boolean                 /*  whether the debug mouse mode is enabled    */
+    output:  TerminalIO              /*  terminal to render the debug overlay onto  */
 }
 
 /*  the DECSET mouse tracking and encoding modes  */
@@ -799,7 +750,7 @@ const debugRender = (dbg: Debug): void => {
         dbg.mouseOn = false
     }
     out += "\x1b[0m" + (modes.insertMode ? "\x1b[4h" : "") + "\x1b8\x1b[?2026l"
-    process.stdout.write(out)
+    dbg.output.write(out)
 }
 
 /*  feed the source and target output into their emulated screens
@@ -920,174 +871,53 @@ const debugInput = (dbg: Debug, data: Buffer, forward: (data: Buffer) => void): 
     }
 }
 
-/*  write a fatal error message and exit  */
-const fatalError = (context: string, err?: unknown): never => {
-    if (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        process.stderr.write(`ansi-quantone: ERROR: ${context}: ${msg}\n`)
-    }
-    else
-        process.stderr.write(`ansi-quantone: ERROR: ${context}\n`)
-    process.exit(1)
-}
+/*  ==== API entry point ====  */
 
-/*  ==== CLI entry point ====  */
-
-const main = async (): Promise<void> => {
-    /*  parse command-line arguments  */
-    const argv = await yargs(hideBin(process.argv))
-        .usage("Usage: $0 " +
-            "[-C|--config <config-file>] " +
-            "[-p|--profile <name>] " +
-            "[-n|--neutral <color>] " +
-            "[-a|--accent <color>] " +
-            "[-s|--shades <count>] " +
-            "[-c|--chromatic <count>] " +
-            "[-l|--floor <percent>] " +
-            "[-u|--ceiling <percent>] " +
-            "[-t|--threshold <chroma>] " +
-            "[-S|--shift <degrees>] " +
-            "[-F|--foreground <color>|auto|none] " +
-            "[-B|--background <color>|auto|none] " +
-            "[-r|--reduce] " +
-            "[-m|--map <fg>/<bg>:<fg>/<bg>[,...]] " +
-            "[-d|--debug] " +
-            "[--] " +
-            "<command> [<args>...]"
-        )
-        .option("C", {
-            alias:       "config",
-            type:        "string",
-            description: "path to config file"
-        })
-        .option("p", {
-            alias:       "profile",
-            type:        "string",
-            default:     "default",
-            description: "name of config profile section (merged after \"default\" and \"*\")"
-        })
-        .option("n", {
-            alias:       "neutral",
-            type:        "string",
-            description: "base color of the neutral ramp"
-        })
-        .option("a", {
-            alias:       "accent",
-            type:        "string",
-            description: "base color of the chromatic ramps"
-        })
-        .option("s", {
-            alias:       "shades",
-            type:        "number",
-            description: "number of shades per ramp"
-        })
-        .option("c", {
-            alias:       "chromatic",
-            type:        "number",
-            description: "number of chromatic hue segments"
-        })
-        .option("l", {
-            alias:       "floor",
-            type:        "number",
-            description: "OKLCH lightness floor of the chromatic ramps in percent"
-        })
-        .option("u", {
-            alias:       "ceiling",
-            type:        "number",
-            description: "OKLCH lightness inset below white of the chromatic ramps in percent"
-        })
-        .option("t", {
-            alias:       "threshold",
-            type:        "number",
-            description: "OKLCH chroma below which a color maps onto the neutral ramp"
-        })
-        .option("S", {
-            alias:       "shift",
-            type:        "number",
-            description: "OKLCH hue rotation of the input colors in degrees"
-        })
-        .option("F", {
-            alias:       "foreground",
-            type:        "string",
-            description: "input color of the terminal default foreground (or \"auto\" or \"none\")"
-        })
-        .option("B", {
-            alias:       "background",
-            type:        "string",
-            description: "input color of the terminal default background (or \"auto\" or \"none\")"
-        })
-        .option("r", {
-            alias:       "reduce",
-            type:        "boolean",
-            description: "reduce RGB/truecolor input colors onto the nearest ANSI color 0-255"
-        })
-        .option("m", {
-            alias:       "map",
-            type:        "string",
-            description: "color mapping(s) of input colors (repeatable or comma-separated)"
-        })
-        .option("d", {
-            alias:       "debug",
-            type:        "boolean",
-            default:     false,
-            description: "enable debug mode (with debug overlay toggled by \"CTRL+a d\")"
-        })
-        .parserConfiguration({
-            "halt-at-non-option": true
-        })
-        .strict(true)
-        .help().alias("h", "help")
-        .version().alias("V", "version")
-        .parseAsync()
-    const configPath = argv.C ?? path.join(os.homedir(), ".ansi-quantone.yaml")
-    const appArgs    = argv._
-    if (appArgs.length === 0)
-        fatalError("no command specified")
-    const app      = String(appArgs[0])
-    const restArgs = appArgs.slice(1).map(String)
-
-    /*  pass-through mode: without a TTY on stdout, run the application
-        directly, as recoloring through a PTY would break piped output  */
-    if (!process.stdout.isTTY) {
-        const child = spawn(app, restArgs, { stdio: "inherit" })
-        for (const signal of [ "SIGTERM", "SIGHUP" ] as const)
-            process.on(signal, () => { child.kill(signal) })
-        child.on("error", (err) => {
-            fatalError(`failed to spawn command "${app}"`, err)
-        })
-        child.on("exit", (code, signal) => {
-            if (signal !== null)
-                process.kill(process.pid, signal)
-            else
-                process.exit(code ?? 1)
-        })
-        return
-    }
-
-    /*  read and parse the config file (an explicitly given one has to exist)  */
-    let config: Config = { palette: {}, foreground: "auto", background: "none", reduce: false, mappings: [] }
-    if (argv.C !== undefined || fs.existsSync(configPath)) {
-        try {
-            config = parseConfig(fs.readFileSync(configPath, "utf-8"), argv.p)
+/*  the terminal I/O of the process stdio (the default terminal of a recoloring run)  */
+export const stdioTerminal = (): TerminalIO => ({
+    query:    process.stdin.isTTY === true,
+    columns:  () => process.stdout.columns ?? 80,
+    rows:     () => process.stdout.rows    ?? 24,
+    write:    (data, cb) => process.stdout.write(data, cb),
+    onDrain:  (cb) => { process.stdout.once("drain", cb) },
+    onData:   (cb) => {
+        process.stdin.on("data", cb)
+        process.stdin.resume()
+        return () => {
+            process.stdin.off("data", cb)
+            process.stdin.pause()
         }
-        catch (err: unknown) {
-            fatalError(`failed to read and parse config file "${configPath}"`, err)
+    },
+    onResize: (cb) => {
+        process.stdout.on("resize", cb)
+        return () => { process.stdout.off("resize", cb) }
+    },
+    onSignal: (cb) => {
+        const handlers = ([ "SIGTERM", "SIGHUP" ] as const).map((signal) => [ signal, () => { cb(signal) } ] as const)
+        for (const [ signal, handler ] of handlers)
+            process.on(signal, handler)
+        return () => {
+            for (const [ signal, handler ] of handlers)
+                process.off(signal, handler)
         }
+    },
+    setup:    () => {
+        if (process.stdin.isTTY) {
+            ttyAttr.preserveAttr()
+            ttyAttr.setRawMode()
+        }
+    },
+    restore:  () => {
+        if (process.stdin.isTTY)
+            ttyAttr.restoreAttr()
     }
+})
+
+/*  run a command in a PTY on a terminal and recolor its output according to a configuration,
+    and resolve to the exit code of the command once it exited  */
+export const run = async (config: Config, command: string, args: string[] = [],
+    terminal: TerminalIO = stdioTerminal()): Promise<number> => {
     const options = config.palette
-
-    /*  let the command-line options override the config file options  */
-    if (argv.n !== undefined) options.neutral   = argv.n
-    if (argv.a !== undefined) options.accent    = argv.a
-    if (argv.s !== undefined) options.shades    = argv.s
-    if (argv.c !== undefined) options.chromatic = argv.c
-    if (argv.l !== undefined) options.floor     = argv.l
-    if (argv.u !== undefined) options.ceiling   = argv.u
-    if (argv.t !== undefined) options.threshold = argv.t
-    if (argv.S !== undefined) options.shift     = argv.S
-    if (argv.F !== undefined) config.foreground = argv.F
-    if (argv.B !== undefined) config.background = argv.B
-    if (argv.r !== undefined) config.reduce     = argv.r
 
     /*  validate the palette options and explicit default colors once upfront  */
     try {
@@ -1097,26 +927,22 @@ const main = async (): Promise<void> => {
                 quantone(options, color)
     }
     catch (err: unknown) {
-        fatalError("invalid palette options", err)
+        throw new Error(`invalid palette options: ${err instanceof Error ? err.message : String(err)}`)
     }
 
-    /*  parse the color mappings of the config file, followed by the ones of the
-        command-line (a repeatable option, each with a comma-separated list)  */
+    /*  parse the color mappings  */
     const mappings: ColorMapping[] = []
-    for (const text of [ ...config.mappings, ...([] as string[]).concat(argv.m ?? []).flatMap((m) => m.split(",")) ]) {
+    for (const text of config.mappings) {
         try {
             mappings.push(parseMapping(text))
         }
         catch (err: unknown) {
-            fatalError(`invalid color mapping "${text}"`, err)
+            throw new Error(`invalid color mapping "${text}": ${err instanceof Error ? err.message : String(err)}`)
         }
     }
 
     /*  switch the terminal into raw mode  */
-    if (process.stdin.isTTY) {
-        ttyAttr.preserveAttr()
-        ttyAttr.setRawMode()
-    }
+    terminal.setup()
 
     /*  query the terminal for its ANSI colors and the default colors which are determined
         automatically (the default background always, to explicitly restore it on exit)  */
@@ -1125,8 +951,8 @@ const main = async (): Promise<void> => {
         ...(config.foreground === "auto" ? [ "10" ] : []),
         ...(config.background !== "none" ? [ "11" ] : [])
     ]
-    const answer = process.stdin.isTTY ?
-        await queryColors(codes) : { colors: new Map<string, string>(), rest: Buffer.alloc(0) }
+    const answer = terminal.query ?
+        await queryColors(terminal, codes) : { colors: new Map<string, string>(), rest: Buffer.alloc(0) }
 
     /*  determine the recoloring context (with the canonical xterm values as the fallbacks
         of the ANSI colors, and the ANSI colors 7/0 as the fallbacks of the default colors)  */
@@ -1148,26 +974,25 @@ const main = async (): Promise<void> => {
         reduced:  new Map<number, number>(),
         mappings,
         src:      { fg: { type: "default" }, bg: { type: "default" } },
-        dst:      { fg: { type: "default" }, bg: { type: "default" } }
+        dst:      { fg: { type: "default" }, bg: { type: "default" } },
+        buf:      Buffer.alloc(0)
     }
 
-    /*  establish the mapped default colors and reset them again on any exit
+    /*  establish the mapped default colors and reset them again on exit
         (the background is explicitly restored, as not all terminals support OSC 111)  */
     const bgOrig = answer.colors.get("11")
     const bgReset = (bgOrig !== undefined ?
         `\x1b]11;${bgOrig.replace(/^#(..)(..)(..)$/, "rgb:$1/$2/$3")}\x1b\\` : "") + "\x1b]111\x1b\\"
-    process.stdout.write(rc.defaults)
-    process.once("exit", () => {
-        fs.writeSync(1, (fgSGR !== null ? "\x1b[39m" : "") + (bgOSC !== null ? bgReset : ""))
-    })
+    const reset = (fgSGR !== null ? "\x1b[39m" : "") + (bgOSC !== null ? bgReset : "")
+    terminal.write(rc.defaults)
 
     /*  create the debug mode context with the emulated source and target screens
         (where the target screen starts with the mapped default colors, too, and
         where the terminal emulator is loaded in debug mode only)  */
-    const xterm  = argv.d ? (await import("@xterm/headless")).default : null
+    const xterm  = config.debug ? (await import("@xterm/headless")).default : null
     const screen = (xt: NonNullable<typeof xterm>) => new xt.Terminal({
-        cols:             process.stdout.columns ?? 80,
-        rows:             process.stdout.rows    ?? 24,
+        cols:             terminal.columns(),
+        rows:             terminal.rows(),
         scrollback:       0,
         allowProposedApi: true
     })
@@ -1189,7 +1014,8 @@ const main = async (): Promise<void> => {
             dstbg: bg !== null ? quantone(options, bg) : ""
         },
         mouse:   new Map<number, boolean>(),
-        mouseOn: false
+        mouseOn: false,
+        output:  terminal
     }
     if (dbg !== null) {
         debugFeed(dbg, Buffer.alloc(0), rc.defaults)
@@ -1203,59 +1029,60 @@ const main = async (): Promise<void> => {
                 return false
             })
         }
-
-        /*  disable the debug mouse mode on exit  */
-        process.once("exit", () => {
-            if (dbg.mouseOn)
-                fs.writeSync(1, "\x1b[?1000l\x1b[?1006l")
-        })
     }
 
-    /*  spawn the application in a PTY  */
-    const term = pty.spawn(app, restArgs, {
-        name: process.env["TERM"] ?? "xterm-color",
-        cols: process.stdout.columns ?? 80,
-        rows: process.stdout.rows    ?? 24,
-        cwd:  process.cwd(),
-        env:  Object.fromEntries(
-            Object.entries(process.env)
-                .filter((e): e is [ string, string ] => e[1] !== undefined)),
-        encoding: null
-    })
+    /*  spawn the command in a PTY
+        (on failure, reset the mapped default colors and restore the terminal again)  */
+    let term: pty.IPty
+    try {
+        term = pty.spawn(command, args, {
+            name: process.env["TERM"] ?? "xterm-color",
+            cols: terminal.columns(),
+            rows: terminal.rows(),
+            cwd:  process.cwd(),
+            env:  Object.fromEntries(
+                Object.entries(process.env)
+                    .filter((e): e is [ string, string ] => e[1] !== undefined)),
+            encoding: null
+        })
+    }
+    catch (err: unknown) {
+        terminal.write(reset)
+        terminal.restore()
+        throw new Error(`failed to spawn command "${command}": ${err instanceof Error ? err.message : String(err)}`)
+    }
 
-    /*  pipe PTY output through color transformation to stdout
-        (honoring back-pressure by pausing the PTY until stdout drained)  */
+    /*  pipe PTY output through color transformation to the terminal
+        (honoring back-pressure by pausing the PTY until the terminal drained)  */
     term.onData((data: Buffer | string) => {
         const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data)
         const transformed = processChunk(chunk, rc)
         if (dbg !== null)
             debugFeed(dbg, chunk, transformed)
-        if (transformed.length > 0 && !process.stdout.write(transformed)) {
+        if (transformed.length > 0 && !terminal.write(transformed)) {
             term.pause()
-            process.stdout.once("drain", () => { term.resume() })
+            terminal.onDrain(() => { term.resume() })
         }
     })
 
-    /*  forward termination signals to the application
+    /*  forward termination signals to the command
         (for a regular exit which resets the mapped default colors)  */
-    for (const signal of [ "SIGTERM", "SIGHUP" ] as const)
-        process.on(signal, () => { term.kill(signal) })
+    const offSignal = terminal.onSignal((signal) => { term.kill(signal) })
 
-    /*  pipe stdin to the PTY (starting with the type-ahead received during the color query)  */
+    /*  pipe the terminal input to the PTY (starting with the type-ahead received during the color query)  */
     if (answer.rest.length > 0)
         term.write(answer.rest)
-    process.stdin.on("data", (data: Buffer) => {
+    const offData = terminal.onData((data: Buffer) => {
         if (dbg !== null)
             debugInput(dbg, data, (bytes) => { term.write(bytes) })
         else
             term.write(data)
     })
-    process.stdin.resume()
 
     /*  handle terminal resize (of the emulated screens in debug mode, too)  */
-    process.stdout.on("resize", () => {
-        const cols = process.stdout.columns ?? 80
-        const rows = process.stdout.rows    ?? 24
+    const offResize = terminal.onResize(() => {
+        const cols = terminal.columns()
+        const rows = terminal.rows()
         term.resize(cols, rows)
         if (dbg !== null) {
             dbg.src.resize(cols, rows)
@@ -1263,17 +1090,16 @@ const main = async (): Promise<void> => {
         }
     })
 
-    /*  handle child process exit  */
-    term.onExit(({ exitCode }: { exitCode: number }) => {
-        if (process.stdin.isTTY)
-            ttyAttr.restoreAttr()
-        process.stdin.pause()
-
-        /*  flush still pending stdout output before exiting  */
-        process.stdout.write("", () => { process.exit(exitCode) })
+    /*  handle command exit: restore the terminal, reset the mapped default colors
+        (and the debug mouse mode), and resolve once all pending output is flushed  */
+    return new Promise((resolve) => {
+        term.onExit(({ exitCode }: { exitCode: number }) => {
+            offData()
+            offResize()
+            offSignal()
+            terminal.restore()
+            terminal.write((dbg?.mouseOn ? "\x1b[?1000l\x1b[?1006l" : "") + reset, () => { resolve(exitCode) })
+        })
     })
 }
-main().catch((err: unknown) => {
-    fatalError("unexpected failure", err)
-})
 

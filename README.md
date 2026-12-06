@@ -37,7 +37,9 @@ $ npm install -g ansi-quantone
 Usage
 -----
 
-See the [Unix manual page](src/ansi-quantone.md) for the documentation of the `ansi-quantone` command.
+See the Unix manual pages [ansi-quantone(1)](src/ansi-quantone-cli.md) for the documentation of the
+`ansi-quantone` command and [ansi-quantone-api(3)](src/ansi-quantone-api.md) for the documentation
+of its underlying API.
 
 License
 -------
