@@ -7,6 +7,7 @@
 \[`-h`|`--help`\]
 \[`-V`|`--version`\]
 \[`-C`|`--config` *config-file*\]
+\[`-p`|`--profile` *name*\]
 \[`-n`|`--neutral` *color*\]
 \[`-a`|`--accent` *color*\]
 \[`-s`|`--shades` *count*\]
@@ -17,6 +18,8 @@
 \[`-S`|`--shift` *degrees*\]
 \[`-F`|`--foreground` *color*|`auto`|`none`\]
 \[`-B`|`--background` *color*|`auto`|`none`\]
+\[`-r`|`--reduce`\]
+\[`-m`|`--map` *mapping*\[`,`...\]\]
 \[`-d`|`--debug`\]
 \[`--`\]
 *command* \[*args* \[...\]\]
@@ -72,6 +75,11 @@ The following command-line options and arguments exist:
   to exist. The default is `~/.ansi-quantone.yaml` (in the user's home
   directory), which is read only if it exists.
 
+- \[`-p`|`--profile` *name*\]:
+  Use the profile section *name* of the configuration file, merged
+  after the sections `default` and `*`. If no such section exists, only
+  `default` and `*` are used (default: `default`).
+
 - \[`-n`|`--neutral` *color*\]:
   The base color of the neutral ramp (default: `#999999`).
 
@@ -112,6 +120,18 @@ The following command-line options and arguments exist:
   terminal, falling back to ANSI color `0`. With `none`, the default
   background is not recolored at all (default: `none`).
 
+- \[`-r`|`--reduce`\]:
+  Reduce all RGB/truecolor input colors onto the perceptually nearest
+  (by **OKLab** distance) of the 256 ANSI colors, as queried from the
+  terminal, before applying the color mappings. This way, the color
+  mappings can address the colors of RGB/truecolor applications via
+  ANSI colors, too.
+
+- \[`-m`|`--map` *mapping*\[`,`...\]\]:
+  Remap input colors with one or more color *mapping* rules. The option
+  can be given multiple times, each time with a comma-separated list of
+  rules. See section **COLOR MAPPINGS** below.
+
 - \[`-d`|`--debug`\]:
   Enable the debug mode, in which the key sequence `CTRL+a d` toggles
   a debug overlay. See section **DEBUG MODE** below.
@@ -129,11 +149,57 @@ the defaults of **Quantone**.
 
 ## CONFIGURATION
 
-The configuration file of `ansi-quantone` is a YAML file with a single
-mapping of the optional palette options `neutral`, `accent`, `shades`,
-`chromatic`, `floor`, `ceiling`, `threshold`, and `shift`, and the optional default color
-options `foreground` and `background`, which correspond to the
-command-line options of the same name. Other keys are rejected.
+The configuration file of `ansi-quantone` is a YAML file with a mapping
+of profile sections. The effective configuration is created by merging
+the sections `default`, `*`, and the profile selected with option `-p`
+(if it exists), in this order: later options override earlier ones,
+while the color mapping rules `mappings` are accumulated in this order.
+All sections are optional.
+
+Each profile section is a mapping of the optional palette options `neutral`, `accent`, `shades`,
+`chromatic`, `floor`, `ceiling`, `threshold`, and `shift`, the optional default color
+options `foreground` and `background`, the optional boolean `reduce`,
+and the optional list of color mapping rules `mappings`, which
+correspond to the command-line options of the same name (resp.
+`--map`). Other keys are rejected. The color mapping rules of the
+command-line are appended to the ones of the configuration file.
+
+## COLOR MAPPINGS
+
+A color mapping rule has the form `<fg>/<bg> : <fg>/<bg>`, where the
+left side is the source foreground/background color pair to match and
+the right side is the replacement color pair. The colors are tracked
+across all SGR sequences, so a rule always matches the current color
+pair. The replacement colors are still mapped onto the palette. All
+matching rules are applied in order, so later rules override earlier
+ones. The processing order is: reducing (option `-r`), mapping, and
+palette mapping.
+
+A color of a rule is one of the following:
+
+- `*`: On the source side, matches any color. On the target side,
+  keeps the current color.
+
+- `default`: The terminal default color (SGR 39 / SGR 49).
+
+- An ANSI color index `0`-`255` or an ANSI color name like `blue` or
+  `brightBlue`. It matches the ANSI color in all its forms, i.e., `blue`,
+  `4`, SGR 34, and SGR 38;5;4 are the same color.
+
+- A hex color `#RRGGBB` or `#RGB`. It matches RGB/truecolor input
+  colors with exactly this value only.
+
+- A range `<from>..<to>` of ANSI color indices (e.g. `232..243`).
+  Allowed on the source side only.
+
+- A class `@<family>`, `@<tone>`, or `@<family>.<tone>` (e.g. `@warm`,
+  `@light`, or `@cool.dark`), matching all colors except `default` by
+  their RGB value (for ANSI colors, as queried from the terminal). The
+  family is `grey` (alias `gray`) for colors with a chroma (max minus
+  min channel) below 48, `warm` for the hues from 280° to 60°, and
+  `cool` for the hues from 60° to 280°. The tone is `dark` for a luma
+  (Rec. 709) below 64, `light` for one above 180, and `mid` otherwise.
+  Allowed on the source side only.
 
 ## DEBUG MODE
 
@@ -166,16 +232,26 @@ protocol*, as enabled by some applications. Inside **tmux**(1) or
 An example configuration file `~/.ansi-quantone.yaml`:
 
 ```yaml
-neutral:    "#999999"
-accent:     "#336699"
-shades:     16
-chromatic:  2
-floor:      20
-ceiling:    10
-threshold:  0.04
-shift:      34
-foreground: auto
-background: none
+default:
+    neutral:    "#999999"
+    accent:     "#336699"
+    shades:     16
+    chromatic:  2
+    floor:      20
+    ceiling:    10
+    threshold:  0.04
+    shift:      34
+    foreground: auto
+    background: none
+"*":
+    reduce:     true
+    mappings:
+        - "@warm/* : red/*"
+        - "232..243/* : default/*"
+mc:
+    background: auto
+    mappings:
+        - "*/blue : */black"
 ```
 
 Example invocations:
@@ -183,6 +259,9 @@ Example invocations:
 ```sh
 #   run "mc" (Midnight Commander) with the default configuration file
 $ ansi-quantone -- mc
+
+#   run "mc" with the "mc" profile of the default configuration file
+$ ansi-quantone -p mc -- mc
 
 #   run "ls" with an explicit configuration file
 $ ansi-quantone -C ~/.ansi-quantone-dark.yaml -- ls -l --color=always
@@ -192,6 +271,9 @@ $ ansi-quantone -n "#888" -a "#336699" -s 8 -c 3 -- htop
 
 #   run "vim" with recolored default foreground and background colors
 $ ansi-quantone -F auto -B auto -- vim
+
+#   run "lazygit" with reduced RGB colors and remapped blue backgrounds
+$ ansi-quantone -r -m "*/blue : */black" -m "yellow/* : white/*" -- lazygit
 
 #   run "htop" in debug mode to inspect the colors with "CTRL+a d"
 $ ansi-quantone -d -- htop

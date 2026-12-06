@@ -41,28 +41,51 @@ type Config = {
     palette:    QuantoneOptions
     foreground: DefaultColor
     background: DefaultColor
+    reduce:     boolean
+    mappings:   string[]
 }
 
-/*  parse the YAML config file text into the configuration  */
-const parseConfig = (text: string): Config => {
+/*  parse the YAML config file text into the configuration of a profile, by merging
+    its profile sections "default", "*", and the profile (if existing), in this order
+    (where later options override earlier ones and color mappings are accumulated)  */
+const parseConfig = (text: string, profile: string): Config => {
     const config: unknown = YAML.parse(text) ?? {}
     if (typeof config !== "object" || Array.isArray(config))
-        throw new Error("expected a mapping of palette options")
-    const result: Config = { palette: {}, foreground: "auto", background: "none" }
+        throw new Error("expected a mapping of profile sections")
+    const sections = config as Record<string, unknown>
+    for (const [ name, section ] of Object.entries(sections))
+        if (section !== null && (typeof section !== "object" || Array.isArray(section)))
+            throw new Error(`invalid profile section "${name}" (expected mapping of options)`)
+    const result: Config = { palette: {}, foreground: "auto", background: "none", reduce: false, mappings: [] }
     const options: Record<string, QuantoneColor> = {}
-    for (const [ key, val ] of Object.entries(config as Record<string, unknown>)) {
-        if (key === "foreground" || key === "background") {
-            if (!(typeof val === "number" || typeof val === "string"))
-                throw new Error(`invalid value of option "${key}" (expected color, "auto", or "none")`)
-            result[key] = val
-            continue
+    for (const name of new Set([ "default", "*", profile ])) {
+        const section = (Object.hasOwn(sections, name) ? sections[name] : null) ?? {}
+        for (const [ key, val ] of Object.entries(section as Record<string, unknown>)) {
+            if (key === "foreground" || key === "background") {
+                if (!(typeof val === "number" || typeof val === "string"))
+                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected color, "auto", or "none")`)
+                result[key] = val
+                continue
+            }
+            if (key === "reduce") {
+                if (typeof val !== "boolean")
+                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected boolean)`)
+                result.reduce = val
+                continue
+            }
+            if (key === "mappings") {
+                if (!(Array.isArray(val) && val.every((v) => typeof v === "string")))
+                    throw new Error(`invalid value of option "${key}" in section "${name}" (expected list of color mappings)`)
+                result.mappings.push(...val)
+                continue
+            }
+            if (!Object.hasOwn(optionKeys, key))
+                throw new Error(`unknown option "${key}" in section "${name}"`)
+            const isColor = optionKeys[key as keyof QuantoneOptions]
+            if (!(typeof val === "number" || (isColor && typeof val === "string")))
+                throw new Error(`invalid value of option "${key}" in section "${name}" (expected ${isColor ? "color" : "number"})`)
+            options[key] = val
         }
-        if (!Object.hasOwn(optionKeys, key))
-            throw new Error(`unknown option "${key}"`)
-        const isColor = optionKeys[key as keyof QuantoneOptions]
-        if (!(typeof val === "number" || (isColor && typeof val === "string")))
-            throw new Error(`invalid value of option "${key}" (expected ${isColor ? "color" : "number"})`)
-        options[key] = val
     }
     result.palette = options as QuantoneOptions
     return result
@@ -118,15 +141,131 @@ const queryColors = (codes: string[]): Promise<{ colors: Map<string, string>, re
     })
 }
 
+/*  ==== color mapping rules ====  */
+
+/*  an input color: the terminal default color, an ANSI color index 0-255, or an RGB/truecolor value  */
+type InputColor =
+    | { type: "default" }
+    | { type: "index", index: number }
+    | { type: "rgb",   rgb:   number }
+
+/*  a color of a mapping rule (ranges and classes on the source side only)  */
+type ColorSpec =
+    | InputColor
+    | { type: "wildcard" }
+    | { type: "range", from: number, to: number }
+    | { type: "class", family: string | null, tone: string | null }
+
+/*  a color mapping rule "<fg>/<bg> : <fg>/<bg>"  */
+type ColorMapping = { fromFg: ColorSpec, fromBg: ColorSpec, toFg: ColorSpec, toBg: ColorSpec }
+
+/*  the lower-case ANSI color names onto their index (as in Quantone)  */
+const colorNames = new Map<string, number>([ [ "gray", 8 ], [ "grey", 8 ] ])
+const baseNames  = [ "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white" ]
+for (let i = 0; i < baseNames.length; i++) {
+    colorNames.set(baseNames[i], i)
+    colorNames.set(`bright${baseNames[i]}`, i + 8)
+    colorNames.set(`${baseNames[i]}bright`, i + 8)
+}
+
+/*  parse a color of a mapping rule  */
+const parseColorSpec = (spec: string, target: boolean): ColorSpec => {
+    if (spec === "*")
+        return { type: "wildcard" }
+    if (spec === "default")
+        return { type: "default" }
+    const hex = spec.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/)
+    if (hex !== null) {
+        let n = parseInt(hex[1], 16)
+        if (hex[1].length === 3)
+            n = ((n & 0xF00) * 0x1100) | ((n & 0x0F0) * 0x110) | ((n & 0x00F) * 0x11)
+        return { type: "rgb", rgb: n }
+    }
+    if (/^\d{1,3}$/.test(spec) && parseInt(spec, 10) <= 255)
+        return { type: "index", index: parseInt(spec, 10) }
+    const index = colorNames.get(spec.toLowerCase())
+    if (index !== undefined)
+        return { type: "index", index }
+    const range = spec.match(/^(\d{1,3})\.\.(\d{1,3})$/)
+    if (!target && range !== null) {
+        const from = parseInt(range[1], 10)
+        const to   = parseInt(range[2], 10)
+        if (from <= to && to <= 255)
+            return { type: "range", from, to }
+    }
+    const cls = spec.match(/^@(?:(warm|cool|grey|gray)(?:\.(dark|mid|light))?|(dark|mid|light))$/)
+    if (!target && cls !== null)
+        return { type: "class", family: cls[1] === "gray" ? "grey" : (cls[1] ?? null), tone: cls[2] ?? cls[3] ?? null }
+    throw new Error(`invalid ${target ? "target" : "source"} color "${spec}"`)
+}
+
+/*  parse a color mapping rule "<fg>/<bg> : <fg>/<bg>"  */
+const parseMapping = (text: string): ColorMapping => {
+    const m = text.match(/^\s*([^\s/:]+)\/([^\s/:]+)\s*:\s*([^\s/:]+)\/([^\s/:]+)\s*$/)
+    if (m === null)
+        throw new Error("expected \"<fg>/<bg> : <fg>/<bg>\"")
+    return {
+        fromFg: parseColorSpec(m[1], false),
+        fromBg: parseColorSpec(m[2], false),
+        toFg:   parseColorSpec(m[3], true),
+        toBg:   parseColorSpec(m[4], true)
+    }
+}
+
+/*  classify an RGB color into its hue family and lightness tone (as in "ansi-recolor"):
+    colors with a chroma below 48 are "grey", the others "warm" (hue 280°-60°: magenta, red,
+    orange, yellow) or "cool" (hue 60°-280°: green, cyan, blue, violet), and their luma
+    (Rec. 709) yields the tone "dark" (below 64), "light" (above 180), or "mid"  */
+const classifyColor = (rgb: number): { family: string, tone: string } => {
+    const r    = (rgb >> 16) & 0xFF
+    const g    = (rgb >> 8) & 0xFF
+    const b    = rgb & 0xFF
+    const max  = Math.max(r, g, b)
+    const min  = Math.min(r, g, b)
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    const tone = luma < 64 ? "dark" : luma > 180 ? "light" : "mid"
+    if (max - min < 48)
+        return { family: "grey", tone }
+    let hue: number
+    if (max === r)
+        hue = (60 * (g - b) / (max - min) + 360) % 360
+    else if (max === g)
+        hue = 60 * (b - r) / (max - min) + 120
+    else
+        hue = 60 * (r - g) / (max - min) + 240
+    return { family: hue <= 60 || hue >= 280 ? "warm" : "cool", tone }
+}
+
+/*  convert an RGB color into the perceptual OKLab color space  */
+const rgbToOKLab = (rgb: number): [ number, number, number ] => {
+    const [ r, g, b ] = [ rgb >> 16, rgb >> 8, rgb ].map((v) => {
+        const c = (v & 0xFF) / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    return [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    ]
+}
+
 /*  ==== ANSI SGR color transformation ====  */
 
 /*  the recoloring context  */
 type Recolor = {
-    options:  QuantoneOptions  /*  palette options                               */
-    fgSGR:    number[] | null  /*  SGR parameters of mapped default foreground   */
-    bgOSC:    string   | null  /*  OSC 11 sequence of mapped default background  */
-    defaults: Buffer           /*  SGR/OSC sequences of both mapped defaults     */
-    ansi:     string[]         /*  RGB colors of the ANSI colors 0-255           */
+    options:  QuantoneOptions                      /*  palette options                                */
+    fgSGR:    number[] | null                      /*  SGR parameters of mapped default foreground    */
+    bgOSC:    string   | null                      /*  OSC 11 sequence of mapped default background   */
+    defaults: Buffer                               /*  SGR/OSC sequences of both mapped defaults      */
+    ansi:     string[]                             /*  RGB colors of the ANSI colors 0-255            */
+    lab:      [ number, number, number ][] | null  /*  OKLab colors of the ANSI colors (if reducing)  */
+    reduced:  Map<number, number>                  /*  cache of RGB colors reduced onto ANSI colors   */
+    mappings: ColorMapping[]                       /*  color mapping rules                            */
+    src:      { fg: InputColor, bg: InputColor }   /*  current source colors (after reduction)        */
+    dst:      { fg: InputColor, bg: InputColor }   /*  current target colors (after mapping)          */
 }
 
 /*  map a color onto the palette and return its truecolor SGR parameters  */
@@ -135,52 +274,146 @@ const mapColor = (options: QuantoneOptions, color: QuantoneColor, kind: "fg" | "
     return [ kind === "fg" ? 38 : 48, 2, (n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF ]
 }
 
-/*  transform an SGR parameter sequence, rewriting all explicit colors onto the palette
-    (the default foreground 39 and reset 0 get the mapped default foreground, if any,
-    the default background 49 and all non-color attributes are passed through unchanged)  */
+/*  reduce an RGB color onto the perceptually nearest ANSI color index  */
+const reduceColor = (rc: Recolor, lab: [ number, number, number ][], rgb: number): number => {
+    let index = rc.reduced.get(rgb)
+    if (index === undefined) {
+        const [ L, A, B ] = rgbToOKLab(rgb)
+        let best = Infinity
+        index = 0
+        for (let i = 0; i < lab.length; i++) {
+            const d = (L - lab[i][0]) ** 2 + (A - lab[i][1]) ** 2 + (B - lab[i][2]) ** 2
+            if (d < best) {
+                best  = d
+                index = i
+            }
+        }
+        if (rc.reduced.size >= 4096)
+            rc.reduced.clear()
+        rc.reduced.set(rgb, index)
+    }
+    return index
+}
+
+/*  check whether a color of a mapping rule matches an input color  */
+const matchColor = (rc: Recolor, spec: ColorSpec, color: InputColor): boolean => {
+    switch (spec.type) {
+        case "wildcard": return true
+        case "default":  return color.type === "default"
+        case "index":    return color.type === "index" && color.index === spec.index
+        case "rgb":      return color.type === "rgb"   && color.rgb   === spec.rgb
+        case "range":    return color.type === "index" && color.index >= spec.from && color.index <= spec.to
+        case "class": {
+            if (color.type === "default")
+                return false
+            const cls = classifyColor(color.type === "index" ? parseInt(rc.ansi[color.index].substring(1), 16) : color.rgb)
+            return (spec.family === null || spec.family === cls.family)
+                && (spec.tone   === null || spec.tone   === cls.tone)
+        }
+    }
+}
+
+/*  check whether two input colors are the same  */
+const sameColor = (a: InputColor, b: InputColor): boolean =>
+    (a.type === "default" && b.type === "default")
+    || (a.type === "index" && b.type === "index" && a.index === b.index)
+    || (a.type === "rgb"   && b.type === "rgb"   && a.rgb   === b.rgb)
+
+/*  map an input color onto the palette and return its SGR parameters
+    (where the default foreground gets the mapped default foreground, if any)  */
+const colorSGR = (rc: Recolor, color: InputColor, kind: "fg" | "bg"): number[] => {
+    if (color.type === "default")
+        return kind === "fg" ? (rc.fgSGR ?? [ 39 ]) : [ 49 ]
+    const hex = color.type === "index" ? rc.ansi[color.index] : "#" + color.rgb.toString(16).padStart(6, "0")
+    return mapColor(rc.options, hex, kind)
+}
+
+/*  reset the current source and target colors to the terminal default colors  */
+const resetColors = (rc: Recolor): void => {
+    rc.src = { fg: { type: "default" }, bg: { type: "default" } }
+    rc.dst = { fg: { type: "default" }, bg: { type: "default" } }
+}
+
+/*  transform an SGR parameter sequence, rewriting all colors onto the palette:
+    track the current source colors (with RGB colors optionally reduced onto ANSI colors),
+    apply the mapping rules (last match wins), and emit the target colors after all
+    non-color attributes (which are passed through unchanged) -- the colors set by
+    the sequence always, the other ones only if their mapping changed  */
 const transformSGR = (params: number[], rc: Recolor): number[] => {
-    const { options, fgSGR, ansi } = rc
     const result: number[] = []
+    const set = { fg: false, bg: false }
+    let changed = false
+    const setColor = (kind: "fg" | "bg", color: InputColor) => {
+        rc.src[kind] = color
+        set[kind]    = true
+        changed      = true
+    }
     let i = 0
     while (i < params.length) {
         const p = params[i]
-        if (p === 39 && fgSGR !== null) {
-            /*  default foreground color: mapped default foreground  */
-            result.push(...fgSGR)
+        if (p === 0) {
+            /*  reset: re-establish the mapped default foreground, if any  */
+            result.push(0)
+            resetColors(rc)
+            set.fg  = rc.fgSGR !== null
+            set.bg  = false
+            changed = true
             i++
         }
-        else if (p === 0 && fgSGR !== null) {
-            /*  reset: re-establish the mapped default foreground  */
-            result.push(0, ...fgSGR)
+        else if (p === 39 || p === 49) {
+            /*  default color  */
+            setColor(p === 39 ? "fg" : "bg", { type: "default" })
             i++
         }
         else if ((p >= 30 && p <= 37) || (p >= 40 && p <= 47)) {
             /*  basic color: ANSI color index 0-7  */
-            result.push(...mapColor(options, ansi[p % 10], p < 40 ? "fg" : "bg"))
+            setColor(p < 40 ? "fg" : "bg", { type: "index", index: p % 10 })
             i++
         }
         else if ((p >= 90 && p <= 97) || (p >= 100 && p <= 107)) {
             /*  bright color: ANSI color index 8-15  */
-            result.push(...mapColor(options, ansi[p % 10 + 8], p < 100 ? "fg" : "bg"))
+            setColor(p < 100 ? "fg" : "bg", { type: "index", index: p % 10 + 8 })
             i++
         }
         else if ((p === 38 || p === 48) && params[i + 1] === 5
             && i + 2 < params.length && params[i + 2] <= 255) {
             /*  256-color: ANSI color index 0-255  */
-            result.push(...mapColor(options, ansi[params[i + 2]], p === 38 ? "fg" : "bg"))
+            setColor(p === 38 ? "fg" : "bg", { type: "index", index: params[i + 2] })
             i += 3
         }
         else if ((p === 38 || p === 48) && params[i + 1] === 2
             && i + 4 < params.length && params[i + 2] <= 255 && params[i + 3] <= 255 && params[i + 4] <= 255) {
-            /*  RGB/truecolor: hex color "#rrggbb"  */
-            const hex = "#" + ((1 << 24) | (params[i + 2] << 16) | (params[i + 3] << 8) | params[i + 4]).toString(16).slice(1)
-            result.push(...mapColor(options, hex, p === 38 ? "fg" : "bg"))
+            /*  RGB/truecolor (optionally reduced onto the nearest ANSI color)  */
+            const rgb = (params[i + 2] << 16) | (params[i + 3] << 8) | params[i + 4]
+            setColor(p === 38 ? "fg" : "bg", rc.lab !== null ?
+                { type: "index", index: reduceColor(rc, rc.lab, rgb) } : { type: "rgb", rgb })
             i += 5
         }
         else {
-            /*  default color, non-color attribute, or malformed extended color  */
+            /*  non-color attribute or malformed extended color  */
             result.push(p)
             i++
+        }
+    }
+    if (!changed)
+        return result
+
+    /*  apply the mapping rules (all matching ones in order, so the last match wins)  */
+    let { fg, bg } = rc.src
+    for (const rule of rc.mappings) {
+        if (matchColor(rc, rule.fromFg, rc.src.fg) && matchColor(rc, rule.fromBg, rc.src.bg)) {
+            if (rule.toFg.type !== "wildcard")
+                fg = rule.toFg as InputColor
+            if (rule.toBg.type !== "wildcard")
+                bg = rule.toBg as InputColor
+        }
+    }
+
+    /*  emit the target colors  */
+    for (const [ kind, color ] of [ [ "fg", fg ], [ "bg", bg ] ] as const) {
+        if (set[kind] || !sameColor(color, rc.dst[kind])) {
+            result.push(...colorSGR(rc, color, kind))
+            rc.dst[kind] = color
         }
     }
     return result
@@ -255,8 +488,10 @@ const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
                     /*  final byte → simple two-byte ESC sequence
                         (after "c" (RIS) re-establish the mapped default colors)  */
                     out.push(buf.subarray(seqStart, i + 1))
-                    if (ch === 0x63)
+                    if (ch === 0x63) {
                         out.push(rc.defaults)
+                        resetColors(rc)
+                    }
                     state = S_NORMAL
                     i++
                 }
@@ -337,8 +572,10 @@ const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
                     /*  final byte → CSI sequence complete (non-SGR)
                         (after "CSI ! p" (DECSTR) re-establish the mapped default colors)  */
                     out.push(buf.subarray(seqStart, i + 1))
-                    if (ch === 0x70 && buf.subarray(seqStart + 2, i).toString("ascii") === "!")
+                    if (ch === 0x70 && buf.subarray(seqStart + 2, i).toString("ascii") === "!") {
                         out.push(rc.defaults)
+                        resetColors(rc)
+                    }
                     state = S_NORMAL
                     i++
                 }
@@ -701,6 +938,7 @@ const main = async (): Promise<void> => {
     const argv = await yargs(hideBin(process.argv))
         .usage("Usage: $0 " +
             "[-C|--config <config-file>] " +
+            "[-p|--profile <name>] " +
             "[-n|--neutral <color>] " +
             "[-a|--accent <color>] " +
             "[-s|--shades <count>] " +
@@ -711,6 +949,8 @@ const main = async (): Promise<void> => {
             "[-S|--shift <degrees>] " +
             "[-F|--foreground <color>|auto|none] " +
             "[-B|--background <color>|auto|none] " +
+            "[-r|--reduce] " +
+            "[-m|--map <fg>/<bg>:<fg>/<bg>[,...]] " +
             "[-d|--debug] " +
             "[--] " +
             "<command> [<args>...]"
@@ -719,6 +959,12 @@ const main = async (): Promise<void> => {
             alias:       "config",
             type:        "string",
             description: "path to config file"
+        })
+        .option("p", {
+            alias:       "profile",
+            type:        "string",
+            default:     "default",
+            description: "name of config profile section (merged after \"default\" and \"*\")"
         })
         .option("n", {
             alias:       "neutral",
@@ -770,6 +1016,16 @@ const main = async (): Promise<void> => {
             type:        "string",
             description: "input color of the terminal default background (or \"auto\" or \"none\")"
         })
+        .option("r", {
+            alias:       "reduce",
+            type:        "boolean",
+            description: "reduce RGB/truecolor input colors onto the nearest ANSI color 0-255"
+        })
+        .option("m", {
+            alias:       "map",
+            type:        "string",
+            description: "color mapping(s) of input colors (repeatable or comma-separated)"
+        })
         .option("d", {
             alias:       "debug",
             type:        "boolean",
@@ -809,10 +1065,10 @@ const main = async (): Promise<void> => {
     }
 
     /*  read and parse the config file (an explicitly given one has to exist)  */
-    let config: Config = { palette: {}, foreground: "auto", background: "none" }
+    let config: Config = { palette: {}, foreground: "auto", background: "none", reduce: false, mappings: [] }
     if (argv.C !== undefined || fs.existsSync(configPath)) {
         try {
-            config = parseConfig(fs.readFileSync(configPath, "utf-8"))
+            config = parseConfig(fs.readFileSync(configPath, "utf-8"), argv.p)
         }
         catch (err: unknown) {
             fatalError(`failed to read and parse config file "${configPath}"`, err)
@@ -831,6 +1087,7 @@ const main = async (): Promise<void> => {
     if (argv.S !== undefined) options.shift     = argv.S
     if (argv.F !== undefined) config.foreground = argv.F
     if (argv.B !== undefined) config.background = argv.B
+    if (argv.r !== undefined) config.reduce     = argv.r
 
     /*  validate the palette options and explicit default colors once upfront  */
     try {
@@ -841,6 +1098,18 @@ const main = async (): Promise<void> => {
     }
     catch (err: unknown) {
         fatalError("invalid palette options", err)
+    }
+
+    /*  parse the color mappings of the config file, followed by the ones of the
+        command-line (a repeatable option, each with a comma-separated list)  */
+    const mappings: ColorMapping[] = []
+    for (const text of [ ...config.mappings, ...([] as string[]).concat(argv.m ?? []).flatMap((m) => m.split(",")) ]) {
+        try {
+            mappings.push(parseMapping(text))
+        }
+        catch (err: unknown) {
+            fatalError(`invalid color mapping "${text}"`, err)
+        }
     }
 
     /*  switch the terminal into raw mode  */
@@ -874,7 +1143,12 @@ const main = async (): Promise<void> => {
         fgSGR,
         bgOSC,
         defaults: Buffer.from((bgOSC ?? "") + (fgSGR !== null ? `\x1b[${fgSGR.join(";")}m` : "")),
-        ansi
+        ansi,
+        lab:      config.reduce ? ansi.map((hex) => rgbToOKLab(parseInt(hex.substring(1), 16))) : null,
+        reduced:  new Map<number, number>(),
+        mappings,
+        src:      { fg: { type: "default" }, bg: { type: "default" } },
+        dst:      { fg: { type: "default" }, bg: { type: "default" } }
     }
 
     /*  establish the mapped default colors and reset them again on any exit

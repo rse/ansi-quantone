@@ -18,10 +18,12 @@ the ANSI Select Graphic Rendition (SGR) color escape sequences of its
 output, and maps every foreground and background color onto a toned
 palette with the color quantizer [Quantone](https://github.com/rse/quantone).
 Optionally, even the terminal default foreground and background colors
-are mapped onto the palette.
+are mapped onto the palette. Before, RGB/truecolor input colors can be
+reduced onto the 256 ANSI colors, and input colors can be remapped with
+color mapping rules.
 
 The palette options of **Quantone** can be given on the command-line or
-in a configuration file in YAML format. If standard output is not a
+in a configuration file in YAML format, grouped into profiles. If standard output is not a
 terminal (e.g. a pipe), the *command* is run directly, without a PTY and
 without any recoloring.
 
