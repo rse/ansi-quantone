@@ -17,6 +17,10 @@ const S_CSI_INTER  = 4  /*  CSI intermediate bytes                 */
 const S_STR_BODY   = 5  /*  string command body (OSC/DCS/APC/PM/SOS) */
 const S_STR_ESC    = 6  /*  ESC inside string command (potential ST)  */
 
+/*  the UTF-8 bytes of U+10EEEE, the placeholder character of the Kitty Graphics Protocol,
+    whose foreground (and underline) color encodes the image (and placement) id  */
+const PLACEHOLDER = Buffer.from("\u{10EEEE}", "utf8")
+
 /*  process a raw byte chunk through the escape sequence state machine
     (operates on raw bytes so UTF-8 multi-byte sequences are never decoded/buffered;
     ESC and all escape sequence bytes are in the ASCII range 0x00-0x7F which never
@@ -28,6 +32,21 @@ export const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
     let seqStart = -1
     let state = S_NORMAL
 
+    /*  the last emitted mapped SGR sequence: its output index and its original bytes  */
+    let sgr: { index: number, raw: Buffer } | null = null
+
+    /*  emit text, where text starting with a Kitty Graphics placeholder directly after a
+        mapped SGR sequence gets the original colors of it instead (as they encode the
+        image id), and the next SGR sequence re-emits the mapped colors  */
+    const text = (data: Buffer) => {
+        if (sgr !== null && sgr.index === out.length - 1
+            && data.subarray(0, PLACEHOLDER.length).equals(PLACEHOLDER)) {
+            out[sgr.index] = sgr.raw
+            rc.dst = { fg: "", bg: "" }
+        }
+        out.push(data)
+    }
+
     while (i < buf.length) {
         const ch = buf[i]
         switch (state) {
@@ -35,12 +54,12 @@ export const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
                 /*  fast-scan for next ESC byte  */
                 const escIdx = buf.indexOf(0x1B, i)
                 if (escIdx === -1) {
-                    out.push(buf.subarray(i))
+                    text(buf.subarray(i))
                     i = buf.length
                 }
                 else {
                     if (escIdx > i)
-                        out.push(buf.subarray(i, escIdx))
+                        text(buf.subarray(i, escIdx))
                     seqStart = escIdx
                     state = S_ESC
                     i = escIdx + 1
@@ -118,8 +137,15 @@ export const processChunk = (chunk: Buffer, rc: Recolor): Buffer => {
                         /*  "m" → SGR: transform colors  */
                         const paramStr = buf.subarray(seqStart + 2, i).toString("ascii")
                         if (/^[0-9;]*$/.test(paramStr)) {
+                            /*  hold back an SGR sequence ending the chunk until the text
+                                after it tells whether it colors a Kitty Graphics placeholder  */
+                            if (i + 1 === buf.length) {
+                                i = buf.length
+                                break
+                            }
                             const params = paramStr === "" ? [ 0 ] : paramStr.split(";").map(Number)
                             const mapped = transformSGR(params, rc)
+                            sgr = { index: out.length, raw: buf.subarray(seqStart, i + 1) }
                             out.push(Buffer.from(`\x1b[${mapped.join(";")}m`))
                         }
                         else
