@@ -1,3 +1,8 @@
+##
+##  ansi-quantone -- Recolor ANSI Color Sequences of CLI Commands onto a Toned Palette
+##  Copyright (c) 2026 Dr. Ralf S. Engelschall <rse@engelschall.com>
+##  Licensed under MIT license
+##
 
 default:
     neutral:    "#999999"
