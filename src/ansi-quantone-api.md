@@ -39,6 +39,11 @@ On exit, it is restored to its originally queried color (via **OSC
 11**) and then reset (via **OSC 111**), and any default background
 changes of the *command* itself are suppressed meanwhile.
 
+If the terminal has a cache file, all answered colors are stored there
+(atomically, over the previously cached ones), and if it answers no
+color queries at all (e.g. a **tmux** popup), the cached colors are
+used instead of the fallbacks.
+
 ## API
 
 - `run(`*config*`,` *command*`,` *args*`,` *terminal*`)`:
@@ -54,7 +59,11 @@ changes of the *command* itself are suppressed meanwhile.
   Returns the terminal I/O of the process stdio: output is written to
   standard output, input is read from standard input, which is switched
   into raw mode, and the signals `SIGTERM` and `SIGHUP` are forwarded
-  to the *command*.
+  to the *command*. Within **tmux** only, its cache file is
+  `$XDG_CACHE_HOME/ansi-quantone/colors-tmux-`*key*`.json` (default
+  `$XDG_CACHE_HOME`: `~/.cache`), where *key* is derived from the
+  **tmux** server socket and client PID, as each client can be a
+  different terminal with different colors.
 
 - `Config`:
   The configuration of `run()`, with the following fields:
@@ -72,7 +81,8 @@ changes of the *command* itself are suppressed meanwhile.
 - `TerminalIO`:
   The terminal I/O of a run, e.g. the process stdio or a bridge to the
   terminal of a Web UI, with the following fields: `query` (whether the
-  terminal answers color queries), `columns()` and `rows()` (its current
+  terminal answers color queries), `cache` (the optional path of the
+  cache file of the queried colors), `columns()` and `rows()` (its current
   size), `write(`*data*`,` *cb*`)` (write output, returning `false` on
   back-pressure), `onDrain(`*cb*`)` (once the output is drained again),
   `onData(`*cb*`)` (on input data), `onResize(`*cb*`)` (on size

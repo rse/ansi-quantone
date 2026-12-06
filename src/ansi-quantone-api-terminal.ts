@@ -5,6 +5,11 @@
 */
 
 import process     from "node:process"
+import crypto      from "node:crypto"
+import fs          from "node:fs"
+import os          from "node:os"
+import path        from "node:path"
+import { spawnSync } from "node:child_process"
 
 import ttyAttr     from "tty-attr"
 
@@ -58,11 +63,60 @@ export const queryColors = (terminal: TerminalIO, codes: string[]): Promise<{ co
     })
 }
 
+/*  load the cached terminal colors (or none on a missing or broken cache file)  */
+export const loadColors = (file: string): Map<string, string> => {
+    try {
+        const data: unknown = JSON.parse(fs.readFileSync(file, "utf8"))
+        if (typeof data !== "object" || data === null || Array.isArray(data))
+            return new Map()
+        return new Map(Object.entries(data).filter((entry): entry is [ string, string ] =>
+            typeof entry[1] === "string" && /^#[0-9a-f]{6}$/.test(entry[1])))
+    }
+    catch (_err: unknown) {
+        return new Map()
+    }
+}
+
+/*  save the queried terminal colors over the cached ones (ignoring any failures),
+    atomically via a temporary file, so concurrent runs never read a partial file  */
+export const saveColors = (file: string, colors: Map<string, string>): void => {
+    const temp = `${file}.${process.pid}.tmp`
+    try {
+        const merged = new Map([ ...loadColors(file), ...colors ])
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+        fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(merged)) + "\n", { mode: 0o600 })
+        fs.renameSync(temp, file)
+    }
+    catch (_err: unknown) {
+        try { fs.unlinkSync(temp) }
+        catch (_err2: unknown) { /*  ignore  */ }
+    }
+}
+
 /*  ==== process stdio terminal ====  */
+
+/*  determine the cache file of the queried colors of the process stdio terminal: only within
+    tmux, where e.g. popups do not answer color queries, and per tmux client (as identified by
+    the server socket and the client PID), as each client can be a different terminal  */
+const cacheFile = (): string | undefined => {
+    const tmux = process.env.TMUX ?? ""
+    if (tmux === "")
+        return undefined
+    const result = spawnSync("tmux", [ "display-message", "-p", "#{client_pid}" ],
+        { encoding: "utf8", stdio: [ "ignore", "pipe", "ignore" ], timeout: 2000 })
+    const client = result.status === 0 ? result.stdout.trim() : ""
+    if (!/^\d+$/.test(client))
+        return undefined
+    const socket = tmux.replace(/,\d+,\d+$/, "")
+    const dir = path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "ansi-quantone")
+    const key = crypto.createHash("sha1").update(`${socket}:${client}`).digest("hex").substring(0, 16)
+    return path.join(dir, `colors-tmux-${key}.json`)
+}
 
 /*  the terminal I/O of the process stdio (the default terminal of a recoloring run)  */
 export const stdioTerminal = (): TerminalIO => ({
     query:    process.stdin.isTTY === true,
+    cache:    cacheFile(),
     columns:  () => process.stdout.columns ?? 80,
     rows:     () => process.stdout.rows    ?? 24,
     write:    (data, cb) => process.stdout.write(data, cb),

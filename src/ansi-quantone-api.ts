@@ -10,7 +10,7 @@ import * as pty    from "node-pty"
 import { quantone, type QuantoneOptions, type QuantoneColor } from "quantone"
 
 import type { DefaultColor, Config, TerminalIO }                from "./ansi-quantone-api-types.js"
-import { xtermColors, queryColors, stdioTerminal }              from "./ansi-quantone-api-terminal.js"
+import { xtermColors, queryColors, loadColors, saveColors, stdioTerminal } from "./ansi-quantone-api-terminal.js"
 import { type ColorMapping, parseMapping }                      from "./ansi-quantone-api-mapping.js"
 import { rgbToOKLab }                                           from "./ansi-quantone-api-color.js"
 import { type Recolor, mapColor }                               from "./ansi-quantone-api-sgr.js"
@@ -62,6 +62,15 @@ export const run = async (config: Config, command: string, args: string[] = [],
     ]
     const answer = terminal.query ?
         await queryColors(terminal, codes) : { colors: new Map<string, string>(), rest: Buffer.alloc(0) }
+
+    /*  cache the answered colors, or fall back to the cached colors if none were answered
+        (e.g. in a tmux popup, which answers no color queries at all)  */
+    if (terminal.cache !== undefined) {
+        if (answer.colors.size > 0)
+            saveColors(terminal.cache, answer.colors)
+        else
+            answer.colors = loadColors(terminal.cache)
+    }
 
     /*  determine the recoloring context (with the canonical xterm values as the fallbacks
         of the ANSI colors, and the ANSI colors 7/0 as the fallbacks of the default colors)  */

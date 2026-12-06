@@ -2,6 +2,12 @@
 ChangeLog
 =========
 
+0.9.1 (2026-12-06)
+------------------
+
+-   BUGFIX [code, docs]: cache queried terminal colors per tmux client and use them in tmux popups,
+    which answer no color queries (falling back to too light xterm colors before)
+
 0.9.0 (2026-12-06)
 ------------------
 

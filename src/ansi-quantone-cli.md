@@ -43,7 +43,8 @@ The command-line tool is a thin wrapper around the `ansi-quantone-api`(3)
 API: it determines the configuration from the configuration file and the
 command-line options, and then runs the *command* on the terminal of the
 process. See `ansi-quantone-api`(3) for the details of the recoloring,
-the color mapping rules, and the debug mode. If standard output is not a
+the color mapping rules, the debug mode, and the cache of the queried
+terminal colors (used within **tmux** popups). If standard output is not a
 terminal (e.g. a pipe), the *command* is run directly, without a PTY and
 without any recoloring.
 

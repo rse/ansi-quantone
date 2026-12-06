@@ -26,6 +26,7 @@ export type Config = {
     register a callback and return a function to unregister it again  */
 export type TerminalIO = {
     query:    boolean                                                /*  whether it answers queries   */
+    cache?:   string                                                 /*  cache file of queried colors */
     columns:  () => number                                           /*  current number of columns    */
     rows:     () => number                                           /*  current number of rows       */
     write:    (data: Buffer | string, cb?: () => void) => boolean    /*  write output (false: full)   */
