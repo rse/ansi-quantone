@@ -1,8 +1,12 @@
 
-neutral:   "#999999"
-accent:    "#336699"
-shades:    16
-chromatic: 2
-threshold: 0.04
-shift:     22
+neutral:    "#999999"
+accent:     "#336699"
+shades:     64
+ceiling:    10
+floor:      20
+chromatic:  2
+threshold:  0.02
+shift:      34
+foreground: auto
+background: none
 

@@ -46,6 +46,7 @@ export default [
             "dot-notation":                                       "off",
             "no-labels":                                          "off",
             "no-useless-constructor":                             "off",
+            "no-control-regex":                                   "off",
 
             "@stylistic/indent":                                  [ "error", 4, { SwitchCase: 1 } ],
             "@stylistic/linebreak-style":                         [ "error", "unix" ],

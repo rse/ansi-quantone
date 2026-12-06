@@ -17,10 +17,10 @@
         "eslint-plugin-promise":        "7.3.0",
         "eslint-plugin-import":         "2.32.0",
         "neostandard":                  "0.14.1",
-        "globals":                      "17.14.0",
+        "globals":                      "17.15.0",
         "shx":                          "0.4.0",
         "typescript":                   "6.0.3",
-        "typescript-eslint":            "8.73.0",
+        "typescript-eslint":            "8.74.0",
         "nodemon":                      "3.1.14",
         "@rse/stx":                     "1.1.7",
         "tsx":                          "4.23.15",
@@ -28,14 +28,14 @@
         "remark":                       "15.0.1",
         "remark-man":                   "9.0.0",
 
-        "@types/node":                  "26.6.6",
+        "@types/node":                  "26.6.11",
         "@types/yargs":                 "17.0.35"
     },
     "dependencies": {
         "yargs":                        "18.2.0",
         "node-pty":                     "1.2.0-beta.12",
         "tty-attr":                     "0.9.3",
-        "quantone":                     "0.9.2",
+        "quantone":                     "0.9.5",
         "yaml":                         "2.9.1"
     },
     "allowScripts": {
@@ -43,7 +43,7 @@
         "node-pty":                     true,
         "tty-attr":                     true
     },
-    "upd":                              [ "!eslint", "!@eslint/js" ],
+    "upd":                              [ "!eslint", "!@eslint/js", "!typescript" ],
     "engines": {
         "npm":                          ">=10.0.0",
         "node":                         ">=22.0.0"

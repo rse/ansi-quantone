@@ -17,6 +17,8 @@ spawns the target *command* inside a Pseudo-Terminal (PTY), intercepts
 the ANSI Select Graphic Rendition (SGR) color escape sequences of its
 output, and maps every foreground and background color onto a toned
 palette with the color quantizer [Quantone](https://github.com/rse/quantone).
+Optionally, even the terminal default foreground and background colors
+are mapped onto the palette.
 
 The palette options of **Quantone** can be given on the command-line or
 in a configuration file in YAML format. If standard output is not a
