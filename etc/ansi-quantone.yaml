@@ -7,12 +7,33 @@
 default:
     neutral:    "#999999"
     accent:     "#336699"
-    shades:     64
+    shades:     16
     ceiling:    5
-    floor:      20
+    floor:      5
     chromatic:  2
     threshold:  0.02
     shift:      34
     foreground: auto
     background: none
+    mappings:
+        -   "green/*:         blue/*"
+        -   "brightGreen/*:   brightBlue/*"
+        -   "cyan/*:          blue/*"
+        -   "brightCyan/*:    brightBlue/*"
+
+claude:
+    mappings:
+        #   unified diff coloring
+        -   "*/#ffdcdc:       red/254"          # removed line
+        -   "*/#dcffdc:       blue/153"         # added   line
+        -   "*/#ffc7c7:       #ffffff/164"      # removed word
+        -   "*/#b2ffb2:       #ffffff/62"       # added   word
+
+        #   sent prompt
+        -   "#000000/#f0f0f0: #ffffff/blue"     # prompt text
+        -   "#666666/#f0f0f0: #ffffff/blue"     # prompt bar
+        -   "default/#f0f0f0: #ffffff/blue"     # prompt prefix
+
+        #   dimmed text
+        -   "#666666/default: 240/default"      # dimmed lines
 
